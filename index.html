@@ -966,6 +966,20 @@ function serpent(x0, y0, ang, len, n, amp, freq, phase) {
   return pts;
 }
 
+/* quadro de impacto dos golpes fortes: escurece as bordas e risca linhas de força, SEM mexer nas cores da tela.
+   (antes invertia todas as cores: no céu laranja a tela inteira ficava azul-ciano, e congelava assim se a rede engasgasse)
+   Se a luta ficar parada, some sozinho pelo relógio de verdade depois de 0,12 s. */
+const IMPF = { t0: 0, last: 0 };
+function impactFrame(c) {
+  const n = performance.now(); if (n - IMPF.last > 100) IMPF.t0 = n; IMPF.last = n; if (n - IMPF.t0 > 120) return;
+  c.save(); c.fillStyle = rg(c, W / 2, H / 2, 380, 1150, [[0, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,.6)']]); c.fillRect(0, 0, W, H);
+  c.fillStyle = 'rgba(255,255,255,.5)'; for (let i = 0; i < 26; i++) { const a = i * 0.2417 + hash2(i, 5) * 0.12, r = 700 + 220 * hash2(i, 8), w = 0.006 + 0.012 * hash2(i, 2); c.beginPath(); c.moveTo(W / 2 + Math.cos(a) * r, H / 2 + Math.sin(a) * r * 0.62); c.lineTo(W / 2 + Math.cos(a - w) * 1500, H / 2 + Math.sin(a - w) * 1500); c.lineTo(W / 2 + Math.cos(a + w) * 1500, H / 2 + Math.sin(a + w) * 1500); c.fill(); }
+  c.restore();
+}
+
+/* velocidade das barras de Ultimate e de Expansão (vale para TODOS os lutadores; a Parada Temporal do Relógio é ainda mais lenta) */
+const CHG = { ult: 0.55, dom: 0.6, slowUlt: { relogio: 0.55 } };
+const gainUlt = (f, v) => { f.ult = Math.min(100, f.ult + v * CHG.ult * (CHG.slowUlt[f.S.kind] || 1)); }, gainDom = (f, v) => { f.dom = Math.min(100, f.dom + v * CHG.dom); };
 /* ==================== lutadores, golpes e projéteis ==================== */
 const WW = 7600, GRAV = 3300;
 // poderes exclusivos de cada personagem (Q = habilidade 1, E = habilidade 2)
@@ -1041,7 +1055,7 @@ class Fighter {
     let d = dmg; if (game.domain && game.domain.owns(att)) d *= 1.25; if (att.ultOn && !(m && m.ult)) d *= 1.2;
     this.hp -= d; this.hitFlash = 0.12; this.mv = null; att.combo++; att.comboT = 1.1;
     att.en = Math.min(100, att.en + d * 0.13); this.en = Math.min(100, this.en + d * 0.07);
-    if (att.C.domain && !(game.domain)) att.dom = Math.min(100, att.dom + d * 0.085); if (this.C.domain && !game.domain) this.dom = Math.min(100, this.dom + d * 0.06);
+    if (att.C.domain && !(game.domain)) gainDom(att, d * 0.085); if (this.C.domain && !game.domain) gainDom(this, d * 0.06);
     this.face = -fromDir;
     const launch = m && (m.launch || m.heavy) || opts.launch || this.air || kb[1] < -200;
     const blow = opts.blow || (m && m.blow);
@@ -1055,7 +1069,7 @@ class Fighter {
     // FRAQUEZA das Névoas Traiçoeiras: acertaram onde ela estava escondida → 3 s de atordoamento
     if (wasHid && this.hp > 0 && !opts.noFind) { this.setState('hit'); this.stun = 3; this.vx = 0; this.vy = Math.min(this.vy, 0); this.hidDom = false; this.revealT = 3.3; this.vis = 1; FX.text(this.x, this.y - 360, 'ENCONTRADA!', '#ffe08a', 70); FX.ring(this.x, this.y - 150, 220, '255,230,150', 0.4, 14); Audio.play('found'); game.cineHit(this.x, this.y - 180, 1); }
     Air.onHit(att, this, m, opts, game, wasAir); if (wasAir) Audio.play('airHit', opts.big ? 1.2 : 0.8); else if (opts.big || (m && m.heavy)) Audio.play('slam', 0.35);
-    if (att.C.ult && !att.ultOn) att.ult = Math.min(100, att.ult + d * (att.C.speed ? 0.056 : 0.07)); if (this.C.ult && !this.ultOn) this.ult = Math.min(100, this.ult + d * 0.05);
+    if (att.C.ult && !att.ultOn) gainUlt(att, d * (att.C.speed ? 0.056 : 0.07)); if (this.C.ult && !this.ultOn) gainUlt(this, d * 0.05);
     if (this.hp <= 0) { this.hp = 0; game.onKO(this, att); }
     else Fin.check(att, this, m, opts, game);
     return 'hit';
@@ -1535,7 +1549,7 @@ const Fire = {
   alive(f) { return ss(0, 0.15, f.t) * (1 - ss(f.life - 1, f.life, f.t)); },
   burnFighter(o, owner, dmg, g) {
     o.burnT = 1.6; o.burnBy = owner; if (o.inv > 0) return; o.hp = Math.max(1, o.hp - dmg);
-    if (owner && owner.isP && !g.domain) owner.dom = Math.min(100, owner.dom + dmg * 0.05);
+    if (owner && owner.isP && !g.domain) gainDom(owner, dmg * 0.05);
   },
   // queimadura no corpo do lutador (dano contínuo leve + chamas no corpo)
   fighterTick(o, dt, g) { if (!(o.burnT > 0)) return; o.burnT -= dt; if (g.state === 'fight' && o.inv <= 0) o.hp = Math.max(1, o.hp - dt * 14);
@@ -1662,7 +1676,7 @@ const Combos = {
   },
   done(f, game) {
     if (!f || f.comboDone) return; f.comboDone = true; if (!f.isP) return;
-    const fin = MOVES[f.mv] && MOVES[f.mv].finisher || f.metPhase; f.en = Math.min(100, f.en + 12); if (f.C.ult && !f.ultOn) f.ult = Math.min(100, f.ult + 10); if (!game.domain) f.dom = Math.min(100, f.dom + 6);
+    const fin = MOVES[f.mv] && MOVES[f.mv].finisher || f.metPhase; f.en = Math.min(100, f.en + 12); if (f.C.ult && !f.ultOn) gainUlt(f, 10); if (!game.domain) gainDom(f, 6);
     this.banner = { name: this.banner ? this.banner.name : '', seq: [], t: 0, kind: fin ? 'findone' : 'done' }; Audio.play('comboDone', fin ? 1.3 : 1);
   },
   hints(f) { const L = f.C.combos; if (!L || f.ultOn || f.state === 'hit' || f.state === 'juggle' || f.state === 'fly') return []; return L.filter(cb => { try { return cb.move !== f.mv && cb.when(f); } catch (e) { return false; } }); },
@@ -1823,7 +1837,7 @@ const Ult = {
   },
   banner(name, dom) { Combos.banner = { name: dom ? name + ' ∞' : name, seq: [], t: 0, kind: 'ult' }; },
   tick(f, dt, g) {
-    if (!f.ultOn) { if (f.C.ult && g.state === 'fight' && f.state !== 'ko') f.ult = Math.min(100, f.ult + dt * 1.2); return; }
+    if (!f.ultOn) { if (f.C.ult && g.state === 'fight' && f.state !== 'ko') gainUlt(f, dt * 1.2); return; }
     for (const k in f.ucd) f.ucd[k] = Math.max(0, f.ucd[k] - dt);
     f.ultT -= dt; const busy = f.state === 'attack' && MOVES[f.mv] && MOVES[f.mv].ult;
     if (f.ultT <= 0 && (!busy || f.ultT < -2.5)) this.end(f, g);
@@ -3194,7 +3208,7 @@ class PhoneBomb { // celular: voa, gruda no rival ou cai no chão, pisca mensage
   boom(g) { this.alive = false; const e = this.o.opp, R = this.big ? 330 : this.rain ? 220 : 270;
     FX.burst(this.x, this.y, this.rain ? 14 : 26, { col: LORG, min: 200, max: 1000, p: { kind: 'flame' }, r: 40 }); FX.fire(this.x, this.y, 10, { w: 60, h: 40, life: 0.7, r: 44 }); LagC.pixBurst(this.x, this.y, this.rain ? 14 : 30, 1.3);
     FX.ring(this.x, this.y, R, LORG, 0.4, 22); FX.ring(this.x, this.y, R * 0.7, CYN, 0.3, 12); World.explode(this.x, Math.min(this.y, GROUND - 40), R, 90, Math.sign(this.vx) || 1); FX.shake = Math.max(FX.shake, this.rain ? 0.4 : 0.7); LagSnd.play('boom', this.rain ? 0.8 : 1.2);
-    if (this.bsod) { LagC.bsodT = 0.45; LagSnd.play('bsod'); }
+    if (this.bsod) { LagC.bsodT = 0.45; LagC.bsodAt = [this.x, this.y]; LagSnd.play('bsod'); }
     if (e && e.state !== 'ko' && Math.abs(e.x - this.x) < R && Math.abs(e.y - 150 - this.y) < R + 60) { const dmg = this.bsod ? (e.heat > 0 ? 130 : 85) : this.rain ? 34 : this.tri ? 52 : this.big ? 110 : 95; const r = e.takeHit(this.o, null, dmg, [300, -300], g, { big: true, blow: this.rain ? 0 : 1600, col: LORG, launch: this.rain ? 1 : 0 }); if (r) { LagC.heatUp(this.o, e, this.rain ? 8 : 15); if (!this.rain) g.cineHit(this.x, this.y, 2); if (this.bsod) FX.text(e.x, e.y - 360, 'TELA AZUL!', '#6ab8ff', 66); } } }
   draw(c) { if (this.delay > 0) { if (this.rain) { c.save(); c.strokeStyle = `rgba(${LRED},.7)`; c.lineWidth = 4; c.beginPath(); c.ellipse(this.tx, GROUND + 4, 60, 12, 0, 0, TAU); c.stroke(); c.restore(); } return; }
     const hk = this.st === 'fly' ? 0.2 : Math.min(1, 0.3 + this.ft / this.fuse); drawPhone(c, this.x, this.y, this.st === 'fly' ? this.rot : 0, hk, this.t, false);
@@ -3287,11 +3301,17 @@ const LUlt = {
   tick(f, dt, g) { if (Math.random() < dt * 0.6) LagSnd.play('glitchS', 0.4); },
   end(f, g) { LagC.pixBurst(f.x, f.y - 160, 30); FX.ring(f.x, f.y - 180, 300, CYN, 0.4, 14); FX.text(f.x, f.y - 380, 'CONEXÃO RESTAURADA', '#bff8ff', 44); Audio.play('ultEnd'); f.selfLagT = 0; },
   // falhas na tela enquanto a Ultimate do LAG está ativa (leves e só desenho)
-  drawOverlay(c, g) { const now = g ? g.t : 0; if (this.flashT > 0) { this.flashUntil = now + this.flashT; this.flashT = 0; } const fl = Math.max(0, (this.flashUntil || 0) - now); const L = g && [g.p, g.e].find(f => f && f.ultOn && f.C.ult && f.C.ult.kind === 'lag');
+  // os clarões duram em TEMPO REAL e nunca passam da própria duração. (Antes usavam o relógio da luta: no online ele volta a zero a cada
+  // partida, e um clarão da luta anterior ficava preso na tela por minutos — era a "tela azul".)
+  fl: {}, clearFx() { this.fl = {}; this.flashT = LagC.bandsT = LagC.bsodT = 0; },
+  flash(k, o, p) { const now = performance.now() / 1000, e = this.fl[k], v = o[p]; if (v > 0) { o[p] = 0; if (!e || now - e.at > 0.9) this.fl[k] = { at: now, d: Math.min(v, 0.5) }; } const q = this.fl[k]; return q ? clamp(q.at + q.d - now, 0, q.d) : 0; },
+  drawOverlay(c, g) { const fl = this.flash('flash', this, 'flashT'), bd = this.flash('bands', LagC, 'bandsT'), bs = this.flash('bsod', LagC, 'bsodT'); const L = g && [g.p, g.e].find(f => f && f.ultOn && f.C.ult && f.C.ult.kind === 'lag');
     if (L) { c.save(); c.globalCompositeOperation = 'lighter'; const n = 2 + (Math.random() < 0.08 ? 6 : 0); for (let i = 0; i < n; i++) { c.fillStyle = `rgba(${pick([CYN, MAG])},${rnd(0.05, 0.14)})`; c.fillRect(0, rnd(0, H), W, rnd(3, 18)); } c.strokeStyle = `rgba(${CYN},.08)`; c.lineWidth = 2; c.beginPath(); for (let y = (g.t * 120) % 8; y < H; y += 8) { c.moveTo(0, y); c.lineTo(W, y); } c.stroke(); c.restore(); }
     if (fl > 0) { c.save(); c.globalCompositeOperation = 'lighter'; c.fillStyle = `rgba(${CYN},${fl * 0.6})`; c.fillRect(0, 0, W, H); c.restore(); }
-    if (LagC.bandsT > 0) { LagC.bandsUntil = now + LagC.bandsT; LagC.bandsT = 0; } const bd = Math.max(0, (LagC.bandsUntil || 0) - now); if (bd > 0) { c.save(); c.globalCompositeOperation = 'lighter'; for (let i = 0; i < 8; i++) { c.fillStyle = `rgba(${i % 2 ? CYN : MAG},${0.25 * bd})`; c.fillRect(rnd(-60, 60), rnd(0, H), W, rnd(6, 30)); } c.restore(); }
-    if (LagC.bsodT > 0) { LagC.bsodUntil = now + LagC.bsodT; LagC.bsodT = 0; } const bs = Math.max(0, (LagC.bsodUntil || 0) - now); if (bs > 0) { c.save(); c.globalAlpha = Math.min(1, bs / 0.2) * 0.5; c.fillStyle = '#1d4fd8'; c.fillRect(0, 0, W, H); c.globalAlpha *= 1.6; glowText(c, ':(', W * 0.2, H * 0.35, `160px ${FONT}`, '#fff', '#000', 0); c.restore(); } },
+    if (bd > 0) { c.save(); c.globalCompositeOperation = 'lighter'; for (let i = 0; i < 8; i++) { c.fillStyle = `rgba(${i % 2 ? CYN : MAG},${0.25 * bd})`; c.fillRect(rnd(-60, 60), rnd(0, H), W, rnd(6, 30)); } c.restore(); }
+    // TELA AZUL: só uma janelinha de erro em cima do golpe (não pinta mais a tela toda)
+    if (bs > 0 && g && LagC.bsodAt) { const z = g.zc || 1, x = clamp(W / 2 + (LagC.bsodAt[0] - g.cx) * z, 220, W - 220), y = clamp(g.gy + (LagC.bsodAt[1] - GROUND) * z - 200, 420, H - 260), k = Math.min(1, (0.45 - bs) / 0.06 + 0.3);
+      c.save(); c.globalAlpha = Math.min(1, bs / 0.15) * 0.92; c.translate(x, y); c.scale(k, k); c.fillStyle = '#1d4fd8'; rr(c, -150, -95, 300, 190, 10); c.fill(); c.lineWidth = 5; c.strokeStyle = '#0b1c55'; c.stroke(); c.fillStyle = '#dfe9ff'; c.fillRect(-150, -84, 300, 5); c.globalAlpha *= 1; glowText(c, ':(', 0, 14, `120px ${FONT}`, '#fff', '#000', 0); c.restore(); } },
 };
 // celular em close (cinemática da Ultimate): barra de carregamento travando e erros
 function drawPhoneBig(c, x, y, s, k, t) {
@@ -4751,7 +4771,7 @@ class CopyClone {
   near(e) { const s = this.i ? 1 : -1; for (const d of [s * 230, -s * 230, s * 380, -s * 380, 0]) { const x = clamp(e.x + d, 130, WW - 130); if (World.solids().some(p => x + 40 > p.x - p.w / 2 && x - 40 < p.x + p.w / 2)) continue; this.x = x; break; } this.fl = World.floorAt(this.x, Math.min(e.y, GROUND)); this.y = this.fl; }
   // golpe do clone: dano pequeno; réplica tira a metade. Não interrompe quem já está atacando (dá para revidar) e quase não segura o rival
   strike(e, g) { const o = this.o, s = this.face, dx = (e.x - this.x) * s; if (this.st !== 'atk' || dx < -30 || dx > CLN.REACH || Math.abs(e.y - this.y) > 180) return; if (e.inv > 0 || e.state === 'down' || e.state === 'getup') return; const d = CLN.DMG * (this.half ? 0.5 : 1), ox = o.x, col = this.half ? NEGC : COR;
-    const soft = e.state !== 'block' && (e.state === 'attack' || e.cpFl > 0) && e.hp > d * 1.6; if (soft) { e.hp -= d; e.hitFlash = 0.08; o.comboT = 1.1; if (!g.domain) o.dom = Math.min(100, o.dom + d * 0.06); if (!o.ultOn) o.ult = Math.min(100, o.ult + d * 0.05); FX.spark(e.x - s * 26, e.y - 170, s, false, col); Audio.play('hitL', 0.6); return; }
+    const soft = e.state !== 'block' && (e.state === 'attack' || e.cpFl > 0) && e.hp > d * 1.6; if (soft) { e.hp -= d; e.hitFlash = 0.08; o.comboT = 1.1; if (!g.domain) gainDom(o, d * 0.06); if (!o.ultOn) gainUlt(o, d * 0.05); FX.spark(e.x - s * 26, e.y - 170, s, false, col); Audio.play('hitL', 0.6); return; }
     e.cpFl = 1.1; o.x = this.x; try { e.takeHit(o, CFLINCH, d, [70, 0], g, { col, mvFrom: 'cpclones', noFind: 1, echoless: 1 }); } finally { o.x = ox; } }
   // poderes do rival que voam também acertam os clones
   projs(e) { if (!this.up || this.safe > 0) return; const k = '_k' + this.id; for (const q of Projs) { if (q.o !== e || q.decoy || q.clone || !q.alive || q[k] || typeof q.x !== 'number' || q.dl > 0) continue; const y = typeof q.y === 'number' ? q.y : this.y - 130; if (Math.abs(q.x - this.x) < 74 && y > this.y - 330 && y < this.y + 40) { q[k] = 1; this.struck(Math.sign(q.vx || this.x - e.x)); } } }
@@ -4868,7 +4888,7 @@ function aiInput(f, game, dt) {
 // linha do tempo da ativação (segundos)
 // 1 concentração (com close no rosto) · 2 a esfera cresce · 3 a perspectiva do inimigo · 4 escuridão e o olho · 5 dragões gigantes na escuridão
 // 6 selo das mãos · 7 apresentação · 8 a esfera racha e se estilhaça · 9 pose final com dragões em volta
-const DOMAIN = { name: 'INFINIDADE DOS DRAGÕES', sub: '無限龍域', dur: 12, strikeEvery: 1.4, cast: 8.05,
+const DOMAIN = { name: 'INFINIDADE DOS DRAGÕES', sub: '無限龍域', dur: 12, strikeEvery: 2.6, warn: 0.85, rest: 1.1, slow: 0.72, cast: 8.05,
   face: 0.45, seal: 0.85, pov: 2.1, irisIn: 0.32, sphere: 2.95, eye: 3.4, dragons: 4.15, hands: 4.75, port: 5.8, crack: 6.25, reveal: 6.25, shatter: 7.05 };
 // o inimigo engolido pela esfera: pose de resistência que continua se mexendo (sem congelar) nas duas câmeras
 function redPose(tt) { return { lean: -0.24 - 0.07 * Math.sin(tt * 6.5), aF: 0.6 + 0.22 * Math.sin(tt * 4.8), aB: 1.6 + 0.18 * Math.sin(tt * 5.7 + 1), head: -0.15 + 0.08 * Math.sin(tt * 3.9), lF: 0.45 + 0.05 * Math.sin(tt * 3.1), lB: -0.45 + 0.05 * Math.sin(tt * 3.4 + 2), bob: 4 + 3 * Math.sin(tt * 8.5) }; }
@@ -4914,15 +4934,16 @@ class Domain {
       o.poseOv = this.ct >= T.shatter - 0.25 ? DPOSE : null;
       if (this.ct > T.port && this.ct < T.crack) FX.shake = Math.max(FX.shake, 0.1 + 0.5 * ss(T.port, T.crack, this.ct));
       if (at(T.crack)) { FX.flash = 0.6; FX.flashCol = '255,240,210'; FX.shake = 1; }
-      if (this.ct >= T.cast) { this.phase = 'on'; this.t = 0; o.poseOv = null; Audio.playMusic('dragon'); e.slow = 0.55; o.mv = null; o.setState('idle'); g.state = 'fight'; FX.text(o.x, o.y - 340, '無限!', '#ffe0a0', 90); }
+      if (this.ct >= T.cast) { this.phase = 'on'; this.t = 0; o.poseOv = null; Audio.playMusic('dragon'); e.slow = DOMAIN.slow; o.mv = null; o.setState('idle'); g.state = 'fight'; FX.text(o.x, o.y - 340, '無限!', '#ffe0a0', 90); }
       return;
     }
     if (this.phase === 'on') {
-      this.t += dt; this.nextStrike -= dt; e.slow = 0.55; this.echoCd -= dt;
-      if (this.nextStrike <= 0 && e.state !== 'ko') { this.nextStrike = DOMAIN.strikeEvery; const sd = Math.random() < 0.5 ? -1 : 1; this.strikes.push({ x: e.x, t: 0, hit: false, sd, col: pick([GOLD, CYAN, VIO]) }); Audio.play('domWarn'); }
-      for (const s of this.strikes) { s.t += dt; if (!s.hit && s.t > 0.55) { s.hit = true; Audio.play('domStrike'); this.react(s.x, 130, 1); World.dustAt(s.x, GROUND - 40, 3, 1.2);
-        if (Math.abs(e.x - s.x) < 160) { e.takeHit(o, null, 45, [s.sd * 220, -680], g, { unblockable: true, launch: 1, big: true, col: s.col, echoless: 1, noFind: 1 }); FX.burst(s.x, GROUND - 100, 36, { col: s.col, min: 300, max: 1100, p: { kind: 'flame' }, r: 30 }); FX.ring(s.x, GROUND - 60, 220, s.col, 0.4, 18); } else FX.ring(s.x, GROUND - 10, 160, s.col, 0.35, 10); } }
-      this.strikes = this.strikes.filter(s => s.t < 1.2);
+      this.t += dt; this.nextStrike -= dt; e.slow = DOMAIN.slow; this.echoCd -= dt;
+      this.freeT = ['hit', 'juggle', 'fly', 'down', 'getup', 'splat', 'wallesc'].includes(e.state) ? 0 : (this.freeT || 0) + dt; // um dragão novo só mira em quem já se levantou e teve tempo de agir
+      if (this.nextStrike <= 0 && this.freeT >= DOMAIN.rest && e.state !== 'ko') { this.nextStrike = DOMAIN.strikeEvery; const sd = Math.random() < 0.5 ? -1 : 1; this.strikes.push({ x: e.x, t: 0, hit: false, sd, col: pick([GOLD, CYAN, VIO]) }); Audio.play('domWarn'); }
+      for (const s of this.strikes) { s.t += dt; if (!s.hit && s.t > DOMAIN.warn) { s.hit = true; Audio.play('domStrike'); this.react(s.x, 130, 1); World.dustAt(s.x, GROUND - 40, 3, 1.2);
+        if (Math.abs(e.x - s.x) < 135 && this.freeT > 0) { e.takeHit(o, null, 38, [s.sd * 320, -420], g, { unblockable: true, launch: 1, big: true, col: s.col, echoless: 1, noFind: 1 }); FX.burst(s.x, GROUND - 100, 36, { col: s.col, min: 300, max: 1100, p: { kind: 'flame' }, r: 30 }); FX.ring(s.x, GROUND - 60, 220, s.col, 0.4, 18); } else FX.ring(s.x, GROUND - 10, 160, s.col, 0.35, 10); } }
+      this.strikes = this.strikes.filter(s => s.t < 1.5);
       // raios caindo do céu do domínio (o chão racha onde acertam)
       this.boltT -= dt; if (this.boltT <= 0) { this.boltT = rnd(0.7, 1.4); const x = g.cam + rnd(80, W - 80), pts = []; let px = x + rnd(-200, 200), py = -20; while (py < GROUND) { pts.push([px, py]); py += rnd(50, 110); px += rnd(-60, 60); } pts.push([x, GROUND]); this.bolts.push({ pts, t: 0, x }); Audio.play('thunder', 0.6); this.react(x, 70, 0.4); }
       // Eco do Dragão: golpes do Draco geram uma mordida espectral logo depois
@@ -4935,7 +4956,7 @@ class Domain {
     for (const c of this.cracks) c.t += dt; this.cracks = this.cracks.filter(c => c.t < 7);
     for (const s of this.spires) s.flash = Math.max(0, s.flash - dt);
   }
-  echo(att, tgt) { if (att !== this.owner || !this.active || this.echoCd > 0) return; this.echoCd = 0.35; this.echoes.push({ f: tgt, x: tgt.x, y: tgt.y, t: 0, done: false, face: att.face }); }
+  echo(att, tgt) { if (att !== this.owner || !this.active || this.echoCd > 0) return; this.echoCd = 0.7; this.echoes.push({ f: tgt, x: tgt.x, y: tgt.y, t: 0, done: false, face: att.face }); }
   // o chão e os pilares do domínio reagem a impactos e explosões
   react(x, r, power = 1) {
     if (this.phase !== 'on' && this.phase !== 'end') return;
@@ -6921,7 +6942,7 @@ const MatchCfg = { secs: (() => { try { const v = +localStorage.getItem('cd_matc
 const fmtTimer = t => { const s = Math.max(0, Math.ceil(t)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const Game = {
   state: 'title', mode: 'luta', cam: 0, cx: 0, z: 1, gy: GROUND, zp: 0, imp: 0, speedT: 0, slowT: 0, focus: null, t: 0, hitstop: 0, slowmo: 1, domain: null, aiOn: true, timer: 99, msg: null, msgT: 0, koT: 0, winner: null, pauseSel: 0, endSel: 0,
-  start(mode) {
+  start(mode) { LUlt.clearFx();
     this.mode = mode; Projs.length = 0; FX.reset(); this.domain = null; this.hitstop = 0; this.slowmo = 1; this.timer = MatchCfg.secs; this.koT = 0; this.winner = null; this.aiOn = true;
     MAP.set(Select.sel.map || 'templo'); World.reset(); Fire.reset(); IceFx.sheets = []; Duel.cd = 3; Fin.cd = 0; Ref.reset(); Fin.last = {}; Ult.cast = null; Ult.fx = []; this.p = new Fighter(Select.sel.p, 3050, 1, true); this.e = new Fighter(Select.sel.e, 3600, -1, false); this.zp = 0; this.imp = 0; this.speedT = 0; this.slowT = 0; this.p.opp = this.e; this.e.opp = this.p;
     if (mode === 'treino') { this.p.en = 100; this.p.dom = 100; this.p.ult = 100; }
@@ -7065,7 +7086,7 @@ const Game = {
     FX.draw(c);
     c.restore(); c.restore();
     VUlt.drawOverlay(c); LUlt.drawOverlay(c, this); this.drawSpeedLines(c);
-    if (this.imp > 0) { c.save(); c.globalCompositeOperation = 'difference'; c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.restore(); }
+    if (this.imp > 0) { impactFrame(c); }
     if (domK < 1) { c.fillStyle = 'rgba(0,0,0,.22)'; c.fillRect(0, H - 30, W, 30); }
     if (D && D.phase === 'cast') { D.drawCast(c, t); this.drawCounter(c, D); }
     if (this.state === 'ucast') Ult.drawCast(c, this, t);
@@ -7240,7 +7261,7 @@ const Scene = {
   finish(g) {
     const f = this.f, o = this.o; this.on = false; g.state = 'fight';
     f.setState('idle'); f.vx = 0; o.setState('idle'); o.inv = 0; o.y = Math.min(o.y, o.fl);
-    if (!g.domain) f.dom = Math.min(100, f.dom + this.dealt * 0.06);
+    if (!g.domain) gainDom(f, this.dealt * 0.06);
     o.takeHit(f, MOVES.uroar, this.dom ? 200 : 160, [900, -600], g, { unblockable: true, big: true, col: UGOLD, blow: 2600 });
     World.explode(o.x, GROUND - 100, 340, 220, f.face); World.crater(o.x, 200, 1.4); FX.ring(o.x, o.y - 160, 360, UGOLD, 0.45, 24); FX.flash = 0.3; FX.flashCol = '255,220,170'; g.cineHit(o.x, o.y - 180, 2);
     Combos.banner = { name: 'RUGIDO ANCESTRAL' + (this.dom ? ' ∞' : ''), seq: [], t: 0, kind: 'findone' };
@@ -7338,7 +7359,7 @@ const Scene = {
       const na = ss(0.12, 0.28, lt) * (1 - ss(0.65, 0.82, lt)); if (na > 0) { c.save(); c.globalAlpha = na; const s = 1 + 0.4 * (1 - ss(0.12, 0.28, lt)); c.translate(W / 2, H * 0.72); c.scale(s, s); glowText(c, 'RUGIDO ANCESTRAL' + (this.dom ? ' ∞' : ''), 0, 0, `116px ${FONT}`, lg(c, 0, -60, 0, 60, [[0, '#fff6c8'], [1, '#ffa030']]), '#ff5020', 28, ['#200', 12]); c.restore(); }
     }
     c.restore();
-    if (this.imp > 0) { c.save(); c.globalCompositeOperation = 'difference'; c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.restore(); }
+    if (this.imp > 0) { impactFrame(c); }
     if (this.cut > 0) { c.fillStyle = `rgba(255,255,255,${this.cut / 0.07 * 0.5})`; c.fillRect(0, 0, W, H); }
     if (this.flash > 0) { c.fillStyle = `rgba(255,240,210,${this.flash * 0.45})`; c.fillRect(0, 0, W, H); }
     c.fillStyle = rg(c, W / 2, H / 2, 500, 1150, [[0, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,.6)']]); c.fillRect(0, 0, W, H);
@@ -7457,7 +7478,7 @@ const Duel = {
       for (const [rr2, col] of [[r * 0.9, PL.c1], [r * 0.7, PR.c1], [r * 0.45, '255,255,255']]) { c.strokeStyle = `rgba(${col},${a})`; c.lineWidth = 16 * a + 3; c.beginPath(); c.ellipse(0, -230, rr2, rr2 * 0.6, 0, 0, TAU); c.stroke(); } c.restore(); }
     c.save(); c.globalCompositeOperation = 'lighter'; for (const p of this.parts) { const k = 1 - p.t / p.life; c.strokeStyle = `rgba(${p.col},${k})`; c.lineWidth = 5 * k + 1; c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x - p.vx * 0.04, p.y - p.vy * 0.04); c.stroke(); } c.restore();
     c.restore();
-    if (this.imp > 0) { c.save(); c.globalCompositeOperation = 'difference'; c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.restore(); }
+    if (this.imp > 0) { impactFrame(c); }
     if (this.cut > 0) { c.fillStyle = 'rgba(255,255,255,.4)'; c.fillRect(0, 0, W, H); }
     if (this.flash > 0) { c.fillStyle = `rgba(255,245,230,${this.flash * 0.5})`; c.fillRect(0, 0, W, H); }
     speedLines(c, W / 2, H * 0.45, t, '255,255,255', t > DUEL.ex && t < DUEL.cross + 0.3 ? 0.15 : 0.06);
@@ -7637,7 +7658,7 @@ const Fin = {
     c.save(); c.globalCompositeOperation = 'lighter'; for (const p of this.parts) { const k = 1 - p.t / p.life; c.strokeStyle = `rgba(${p.col},${k})`; c.lineWidth = 5 * k + 1; c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x - p.vx * 0.04, p.y - p.vy * 0.04); c.stroke(); } c.restore();
     c.restore();
     if (this.flash > 0) { c.fillStyle = `rgba(255,252,240,${this.flash * 0.55})`; c.fillRect(0, 0, W, H); }
-    if (S.slow && hitK > 0 && q < 0.55) { c.save(); c.globalCompositeOperation = 'difference'; c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.restore(); }
+    if (S.slow && hitK > 0 && q < 0.55) { impactFrame(c); }
     speedLines(c, W / 2, H * 0.45, this.t, T.c2, S.slow ? 0.14 : 0.07);
     const total = this.F.shots.reduce((s, x) => s + x.d, 0), bar = 110; c.fillStyle = '#000'; c.fillRect(0, 0, W, bar); c.fillRect(0, H - bar, W, bar);
     const ta = ss(0, 0.25, this.t) * (this.i >= this.F.shots.length - 1 ? 1 - ss(0.75, 1, q) : 1); c.save(); c.globalAlpha = ta; glowText(c, 'FINALIZAÇÃO', W / 2, 46, `40px ${FONT}`, '#ffffff', `rgb(${T.c1})`, 12); glowText(c, this.F.name, W / 2, H - 55, `64px ${FONT}`, '#fff6dc', `rgb(${T.c1})`, 18, ['#000', 7]); c.restore();
@@ -9277,11 +9298,12 @@ const MapCover = { m: {}, busy: 0,
 
 /* ==================== MAPAS 4, 5 e 6: RIO DE JANEIRO, PICO CONGELADO e VULCÃO ARDENTE ====================
    Mesma técnica do deserto: céu, montanhas, chão e objetos são pintados uma vez em imagem e reaproveitados.
-   Só cenário: neve, lava e mar não mudam regra, colisão nem dano. Os objetos quebram como nos outros mapas. */
+   Neve, lava e mar são só cenário. No vulcão há a chuva de meteoros (07s_meteoros.js). Os objetos quebram como nos outros mapas. */
 MAPS.rio = { name: 'RIO DE JANEIRO', zones: [['CALÇADÃO', 0, 2550], ['ARCOS DO CENTRO', 2550, 5050], ['MORRO COLORIDO', 5050, 7600]] };
 MAPS.neve = { name: 'PICO CONGELADO', zones: [['FLORESTA BRANCA', 0, 2500], ['LAGO CONGELADO', 2500, 5100], ['GRUTA DE CRISTAL', 5100, 7600]] };
 MAPS.vulcao = { name: 'VULCÃO ARDENTE', zones: [['CAMPO DE CINZAS', 0, 2500], ['RIO DE LAVA', 2500, 5100], ['BOCA DO VULCÃO', 5100, 7600]] };
-Object.assign(MAP_INFO, { rio: ['Sol, mar, calçadão e casas coloridas no morro', '90,200,255'], neve: ['Noite de aurora sobre o lago congelado', '120,255,210'], vulcao: ['Rios de lava e um vulcão em erupção ao fundo', '255,96,40'] });
+MAPS.limpo = { name: 'ARENA LIMPA', zones: [['ARENA LIMPA', 0, 7600]] };
+Object.assign(MAP_INFO, { limpo: ['Sem objetos nem obstáculos: só os dois lutadores', '120,170,255'], rio: ['Sol, mar, calçadão e casas coloridas no morro', '90,200,255'], neve: ['Noite de aurora sobre o lago congelado', '120,255,210'], vulcao: ['Desvie dos meteoros quando o vulcão explodir!', '255,96,40'] });
 Object.assign(PROPK, {
   palm: { w: 60, h: 430, hp: 110, col: '#9a7448', col2: '#2f8a45', solid: 0 }, umb: { w: 160, h: 200, hp: 60, col: '#ff5a4a', col2: '#fff4dc', solid: 0 }, kiosk: { w: 230, h: 225, hp: 320, col: '#f2b632', col2: '#1f7a4a', solid: 1 }, surf: { w: 58, h: 215, hp: 60, col: '#23b7d8', col2: '#ffe14a', solid: 0 },
   arcob: { w: 120, h: 330, hp: 420, col: '#efe9dc', col2: '#b9b09c', solid: 1 }, bonde: { w: 330, h: 190, hp: 520, col: '#f4c22a', col2: '#1f5fae', solid: 1 }, casa: { w: 250, h: 235, hp: 480, col: '#ff8a5a', col2: '#a84a34', solid: 1 }, som: { w: 116, h: 140, hp: 130, col: '#2a2630', col2: '#ffcf3a', solid: 0 },
@@ -9297,6 +9319,7 @@ const MAPX = {
   vulcao: { day: 0, cx: 3600, wreck: ['#6a5450', '#3c2e30', '#1c1416'], pl: [['basalto', 2890], ['obsid', 3080], ['ossos', 4080], ['toco', 4300]],
     props: [['toco', 300], ['obsid', 620], ['basalto', 980], ['ossos', 1420], ['toco', 1760, { h: 270 }], ['totem', 2200], ['obsid', 2480], ['basalto', 2740, { h: 190 }], ['toco', 4120], ['totem', 4420, { h: 270 }], ['ossos', 4760], ['obsid', 5180], ['basalto', 5560, { w: 210, h: 250 }], ['toco', 5900], ['ossos', 6260], ['totem', 6640], ['obsid', 6900, { h: 200 }], ['basalto', 7260]] },
 };
+MAPX.limpo = { day: 0.25, cx: 3800, wreck: ['#5a6aa8', '#3c4880', '#262e58'], pl: [], props: [] };
 const mapx = () => MAPX[MAP.cur];
 { const base = World.reset; World.reset = function () { base.call(this); const M = mapx(); if (!M) return; this.props = []; this.surfs = []; for (const [kind, x, o] of M.props) { const k = PROPK[kind], p = Object.assign({ kind, x, col: k.col, col2: k.col2, w: k.w, h: k.h, hp: k.hp, maxhp: k.hp, solid: !!k.solid, broken: false, flash: 0, cracks: null, seed: (x * 13) % 997 }, o || {}); p.top = GROUND - p.h; this.props.push(p); } }; }
 /* ---------- objetos ---------- */
@@ -9419,18 +9442,26 @@ const Lava = {
     for (let i = 0; i < 90; i++) { const y = Math.pow(r(), 0.85) * 310, s = 0.5 + y / 150, x = r() * 960; for (const d of [-960, 0, 960]) { q.fillStyle = i % 2 ? 'rgba(12,8,12,.4)' : 'rgba(255,214,196,.07)'; q.beginPath(); q.ellipse(x + d, y, 46 * s, 10 * s, 0, 0, TAU); q.fill(); } } const P = []; for (let i = 0; i < n; i++) { let x = (i + r() * 0.7) * 960 / n, y = 6 + ((i * 3) % n) / n * 230; const a = [[x, y]], dir = i % 2 ? 1 : -1; for (let k = 0; k < 6; k++) { x += dir * R2(r, 14, 58); y += R2(r, -5, 20); a.push([x, y]); } P.push(a); if (r() < 0.6) { const [bx, by] = a[2 + (r() * 3 | 0)]; P.push([[bx, by], [bx + R2(r, 6, 22), by + R2(r, 12, 24)], [bx + R2(r, 14, 46), by + R2(r, 28, 48)]]); } } q.lineJoin = 'round'; for (const [w, col] of [[15, 'rgba(255,70,16,.2)'], [6, '#c83c12'], [2.8, '#ffa53c'], [1, '#fff0b0']]) { q.strokeStyle = col; q.lineWidth = w; q.beginPath(); for (const a of P) for (const d of [-960, 0, 960]) a.forEach(([x, y], i) => i ? q.lineTo(x + d, y) : q.moveTo(x + d, y)); q.stroke(); } if (ci) for (let i = 0; i < 40; i++) blob(q, r() * 960, r() * 280, R2(r, 20, 70), R2(r, 3, 8), 'rgba(190,176,170,.13)'); },
   warm: () => [() => Lava.sky(), () => Lava.cone(), () => Lava.hills(), () => Lava.river(), () => Lava.mid(1), () => Lava.mid(2), () => Lava.mid(0)],
 };
-MAPX.rio.art = Rio; MAPX.neve.art = Neve; MAPX.vulcao.art = Lava;
+/* ==================== ARENA LIMPA: só céu, luz e chão liso ==================== */
+const Limpo = {
+  sky() { return Bake.get('skyL', 960, 540, q => { q.fillStyle = lg(q, 0, 0, 0, 540, [[0, '#0d1236'], [0.45, '#2a3a86'], [0.74, '#7f8fdc'], [0.86, '#d3cdf4'], [1, '#f3e6f2']]); q.fillRect(0, 0, 960, 540); q.globalCompositeOperation = 'lighter'; q.globalAlpha = 0.5; q.drawImage(SPR.get('255,220,235'), 480 - 520, 440 - 190, 1040, 380); }); },
+  far(c, view) { c.drawImage(this.sky(), -8, 0, W + 16, H); const gy = view.gy; c.fillStyle = lg(c, 0, gy - 260, 0, gy, [[0, 'rgba(255,236,250,0)'], [1, 'rgba(255,240,250,.55)']]); c.fillRect(0, gy - 260, W, 270); },
+  near() {},
+  tile(q) { q.fillStyle = lg(q, 0, 0, 0, 320, [[0, '#c9cdf0'], [0.16, '#8b97d6'], [0.6, '#46539c'], [1, '#232b60']]); q.fillRect(0, 0, 960, 320); q.fillStyle = 'rgba(255,255,255,.55)'; q.fillRect(0, 0, 960, 3); q.fillStyle = 'rgba(255,255,255,.10)'; for (const x of [0, 480]) { q.beginPath(); q.moveTo(x + 238, 0); q.lineTo(x + 242, 0); q.lineTo(x + 246, 320); q.lineTo(x + 234, 320); q.fill(); } }, // marcas bem leves: servem só para sentir o movimento
+  warm: () => [() => Limpo.sky()],
+};
+MAPX.limpo.art = Limpo; MAPX.rio.art = Rio; MAPX.neve.art = Neve; MAPX.vulcao.art = Lava;
 /* ---------- ligações ---------- */
 { const f0 = BG2.far; BG2.far = function (c, view, t) { const M = mapx(); if (!M) return f0.call(this, c, view, t); c.save(); M.art.far(c, view, t); if (GFX_L[GFX.eff].far >= 2) { const zz = 0.6 + 0.4 * view.z; c.translate(W / 2, view.gy - 30); c.scale(zz, zz); Wreck.drawFar(c, view.cx * 0.5, t); } c.restore(); };
   const n0 = BG2.fence; BG2.fence = function (c, view, t, city) { const M = mapx(); if (!M) return n0.call(this, c, view, t, city); M.art.near(c, view, t); };
-  const h0 = Wreck.hitFence; Wreck.hitFence = function (x, pw) { const M = mapx(); if (!M) return h0.call(this, x, pw); V2.roll(x, GROUND, 150, 5); for (let k = 0; k < 4; k++) this.chunk(x + VR.n(-70, 70), GROUND - VR.n(30, 110), M.wreck[k % 3], VR.n(-240, 240), -VR.n(150, 520)); };
+  const h0 = Wreck.hitFence; Wreck.hitFence = function (x, pw) { const M = mapx(); if (!M) return h0.call(this, x, pw); V2.roll(x, GROUND, 150, 5); if (MAP.cur !== 'limpo') for (let k = 0; k < 4; k++) this.chunk(x + VR.n(-70, 70), GROUND - VR.n(30, 110), M.wreck[k % 3], VR.n(-240, 240), -VR.n(150, 520)); };
   const p0 = Wreck.pal; Wreck.pal = () => { const M = mapx(); return M ? M.wreck : p0(); };
   const Z = {}; for (const k in MAPX) for (const z of MAPS[k].zones) Z[z[0]] = k;
   const t0 = Floor.tile; Floor.tile = function (zone, v) { const k = Z[zone]; if (!k) return t0.call(this, zone, v); return Bake.get('fl' + zone, 960, 320, (q, r) => { MAPX[k].art.tile(q, r, zone); q.fillStyle = lg(q, 0, 0, 0, 14, [[0, 'rgba(20,12,16,.4)'], [1, 'rgba(20,12,16,0)']]); q.fillRect(0, 0, 960, 14); }); };
   const w0 = Warm.start; Warm.start = function () { const M = mapx(); if (!M) return w0.call(this); const m0 = BG2.mid, s0 = BG2.seg; w0.call(this); void m0; void s0; this.q = this.q.filter(f => !/BG2\.(mid|seg)/.test(f + '')); this.q.unshift(...M.art.warm()); };
   const l0 = Light.k; Light.k = () => { const M = mapx(); return M && M.day && !(Game.domain && Game.domain.phase !== 'cast') ? 1 - 0.38 * M.day : l0(); };
   // clima: gaivotas já estão no fundo; aqui caem confetes leves (Rio), neve (Pico) e brasas subindo (Vulcão)
-  const a0 = V2.ambient; V2.ambient = function (dt, g) { const M = mapx(); if (!M) return a0.call(this, dt, g); const A = this.leaves; if (g.domain) { A.length = 0; return; } const k = MAP.cur, max = ((k === 'neve' ? [0, 16, 30, 48, 70] : k === 'vulcao' ? [0, 8, 16, 26, 38] : [0, 2, 4, 7, 10])[GFX.eff] * (isTouch ? 0.6 : 1)) | 0; if (A.length && A[0].m !== k) A.length = 0;
+  const a0 = V2.ambient; V2.ambient = function (dt, g) { const M = mapx(); if (!M) return a0.call(this, dt, g); const A = this.leaves; if (g.domain || MAP.cur === 'limpo') { A.length = 0; return; } const k = MAP.cur, max = ((k === 'neve' ? [0, 16, 30, 48, 70] : k === 'vulcao' ? [0, 8, 16, 26, 38] : [0, 2, 4, 7, 10])[GFX.eff] * (isTouch ? 0.6 : 1)) | 0; if (A.length && A[0].m !== k) A.length = 0;
     while (A.length < max) A.push({ m: k, x: g.cx + VR.n(-1200, 1200), y: VR.n(GROUND - 950, GROUND), k: 9, s: k === 'neve' ? VR.n(2, 6.5) : k === 'vulcao' ? VR.n(3, 8) : VR.n(5, 9), p: VR.n(0, 9), v: VR.n(50, 150), ash: VR.r() < 0.35, c: VR.p(['#ffd23a', '#38b45a', '#3a8ae8', '#ff6a5a']) }); A.length = Math.min(A.length, max);
     for (const l of A) { l.p += dt * 2; if (k === 'neve') { l.x += (Math.sin(l.p) * 34 - 60) * dt; l.y += l.v * (0.6 + l.s * 0.14) * dt; } else if (k === 'vulcao') { l.x += (Math.sin(l.p * 1.3) * 60 + 24) * dt; l.y += (l.ash ? l.v * 0.5 : -l.v * 1.1) * dt; } else { l.x += (Math.sin(l.p) * 60 + 40) * dt; l.y += l.v * 0.5 * dt; } const dx = l.x - g.cx; if (dx < -1300) l.x += 2600; else if (dx > 1300) l.x -= 2600; if (l.y > GROUND + 60) l.y -= 1010; else if (l.y < GROUND - 960) l.y += 1010; } };
   const d0 = V2.drawBack; V2.drawBack = function (c, x0, x1, t) { const M = mapx(); if (!M) return d0.call(this, c, x0, x1, t); const k = MAP.cur; c.save(); if (k === 'neve') { c.fillStyle = '#fff'; for (const l of this.leaves) { if (l.x < x0 || l.x > x1) continue; c.globalAlpha = 0.45 + l.s * 0.08; c.beginPath(); c.arc(l.x, l.y, l.s * 0.8, 0, TAU); c.fill(); } }
@@ -9464,7 +9495,7 @@ const Stop = {
     if (g.state === 'fight') g.follow(dt); if (this.t <= 1e-6) this.end(g);
   },
   // golpe no rival parado: fica guardado (com lugar, força e som) e só é sentido quando o tempo volta
-  hit(v, att, m, dmg, opts) { const d = dmg * this.K * (v.C.pichador ? 0.84 : 1); if (d <= 0) return false; this.hits++; att.combo++; att.comboT = 1.1; att.en = Math.min(100, att.en + d * 0.13); if (!Game.domain && att.C.domain) att.dom = Math.min(100, att.dom + d * 0.085);
+  hit(v, att, m, dmg, opts) { const d = dmg * this.K * (v.C.pichador ? 0.84 : 1); if (d <= 0) return false; this.hits++; att.combo++; att.comboT = 1.1; att.en = Math.min(100, att.en + d * 0.13); if (!Game.domain && att.C.domain) gainDom(att, d * 0.085);
     const dx = VR.n(-34, 34), dy = -VR.n(90, 240), a = VR.n(-1.1, 1.1); this.hl.push({ d, s: Math.sign(v.x - att.x) || att.face, big: !!(opts.big || (m && m.heavy)), sfx: (m && m.sfx) || 'hitL', dx, dy, a }); this.marks.push({ x: v.x + dx, y: v.y + dy, a, t: 0 }); FX.spark(v.x + dx, v.y + dy, att.face, opts.big || (m && m.heavy), TEAL); FX.shake = Math.max(FX.shake, 0.14); return 'hit'; },
   end(g) { const o = this.own; this.on = false; this.out = 0.7; this.thaw(); TimeSnd.stopEnd(); this.old.clear(); g.zp = Math.max(g.zp, 0.1); g.focus = [o.x, o.y - 160]; Burst.start(o, this.vic, this.hl, g); this.hl = []; this.hits = 0; this.marks = []; },
   // IA do Relógio com o tempo parado: corre até o rival e emenda golpes
@@ -9483,7 +9514,7 @@ const Burst = {
   // enquanto apanha ele não consegue agir nem sair do lugar
   hold() { const v = this.v; v.state = 'hit'; v.stun = 0.25; v.vx = 0; v.vy = 0; v.y = Math.min(this.y, v.fl); v.mv = null; v.spiked = false; v.queued = null; v.inv = 0; },
   one(h, g) { const v = this.v, o = this.o, n = this.L.length, k = this.i / n, x = v.x + h.dx, y = v.y + h.dy; if (v.hp - h.d <= 1) { this.lethal = true; v.hp = 1; } else v.hp -= h.d;
-    o.combo = this.i; o.comboT = 1.1; v.en = Math.min(100, v.en + h.d * 0.07); if (!g.domain && v.C.domain) v.dom = Math.min(100, v.dom + h.d * 0.06); if (v.C.ult && !v.ultOn) v.ult = Math.min(100, v.ult + h.d * 0.05);
+    o.combo = this.i; o.comboT = 1.1; v.en = Math.min(100, v.en + h.d * 0.07); if (!g.domain && v.C.domain) gainDom(v, h.d * 0.06); if (v.C.ult && !v.ultOn) gainUlt(v, h.d * 0.05);
     v.st = 0; v._hr = this.i % 3; v._hf = 0.8 + 0.5 * k; v.hitFlash = 0.09; v.face = -h.s; Body.move(v, h.s * (h.big ? 9 : 4)); FX.spark(x, y, h.s, h.big, this.i % 2 ? BRS : TEAL); V2.add('star', x, y, 0, 0, 0.14, h.big ? 210 : 130, { col: this.i % 2 ? BRS : TEAL }); if (this.i % 4 === 0) FX.ring(v.x, v.y - 160, 190 + 90 * k, TEAL, 0.25, 12); FX.shake = Math.max(FX.shake, 0.22 + 0.3 * k); g.zp = Math.max(g.zp, 0.05 + 0.08 * k); g.focus = [v.x, v.y - 160]; Audio.play(h.sfx, 0.8 + 0.4 * k); RelSnd.clink(0.5); },
   update(dt, g) { if (!this.on) return; const v = this.v; if (v.state === 'ko' || g.state === 'ko' || g.state === 'end') return this.reset(); if (g.state !== 'fight') return; this.hold(); this.t -= dt; let c = 0; while (this.t <= 0 && this.i < this.L.length && c++ < 3) { const h = this.L[this.i++]; this.t += this.gap; this.one(h, g); } if (this.i >= this.L.length) this.finish(g); },
   // último impacto: junta a força de tudo e arremessa
@@ -9508,7 +9539,7 @@ const Rewind = {
       case 6: r = Object.create(Object.getPrototypeOf(v)); m.set(v, r); for (const k of Object.keys(v)) r[k] = this.cl(v[k], m); return r; default: return v; } },
   SKIPF: { trail: 1, _vp: 1, _lb: 1, _hk: 1, opp: 1, S: 1, C: 1 },
   fighter(f, m) { const r = {}; for (const k of Object.keys(f)) if (!this.SKIPF[k]) { const v = f[k]; r[k] = v !== null && typeof v === 'object' ? this.cl(v, m) : v; } return r; },
-  GK: ['t', 'timer', 'slowT', 'zp', 'imp', 'speedT', 'focus', 'lastImp', 'musT', 'cx', 'cam', 'z', 'zc', 'gy'],
+  GK: ['volT', 'volN', 'volA', 'volG', 't', 'timer', 'slowT', 'zp', 'imp', 'speedT', 'focus', 'lastImp', 'musT', 'cx', 'cam', 'z', 'zc', 'gy'],
   same(a, p) { return a.hp === p.hp && a.broken === p.broken && a.burn === p.burn && a.vd === p.vd && a.scorch === p.scorch && a.flash === p.flash && a.cracks === p.cracks && a.solid === p.solid && a.h === p.h; },
   cap(g) {
     if (!this.atoms) this.init(); this.P = g.p; this.E = g.e; const m = new Map(), W0 = World, prev = this.buf[this.buf.length - 1], G = {}; for (const k of this.GK) G[k] = Array.isArray(g[k]) ? g[k].slice() : g[k];
@@ -9732,7 +9763,7 @@ const StopScene = {
     if (t < T.FACE) { // 2) explosão: o mostrador gigante estoura atrás dele
       const q = t - T.HIT, z = 1.42 + 0.5 * T.hit(t, T.HIT, 0.3), [x, y] = T.world(c, g, gd, z, W / 2, H * 0.56, sx, sy); dark(0.74); c.save(); c.globalCompositeOperation = 'lighter'; for (const [d, col, w] of [[0, '255,255,255', 46], [0.07, BRS, 34], [0.16, TEAL, 26], [0.28, BRS, 14]]) { const u = (q - d) / 0.55; if (u <= 0 || u >= 1) continue; c.strokeStyle = `rgba(${col},${1 - u})`; c.lineWidth = w * (1 - u) + 2; c.beginPath(); c.arc(x, y, ease(u) * 1350, 0, TAU); c.stroke(); }
       c.translate(x, y); const R = 470 * ease(Math.min(1, q / 0.16)) * (1 + 0.05 * E); c.globalAlpha = 0.65; c.drawImage(SPR.get(BRS), -R * 1.3, -R * 1.3, R * 2.6, R * 2.6); c.globalAlpha = 1; T.gear(c, -R * 1.18, R * 0.42, R * 0.5, t * 2.4, '120,82,30', 0.8); T.gear(c, R * 1.2, -R * 0.36, R * 0.62, -t * 1.9, '120,82,30', 0.8); c.save(); c.rotate(0.25 * (1 - ease(q / 0.5))); RelArt.dial(c, R, q * 4, q * 26, 0.95); c.restore(); c.strokeStyle = `rgba(${BRS},${0.5 * E})`; c.lineWidth = 5; c.beginPath(); for (let i = 0; i < 24; i++) { const a = i / 24 * TAU + (i % 2) * 0.08; c.moveTo(Math.cos(a) * R * 1.1, Math.sin(a) * R * 1.1); c.lineTo(Math.cos(a) * R * (1.4 + E), Math.sin(a) * R * (1.4 + E)); } c.stroke(); c.restore();
-      T.hero(c, x, y, z * zc, f); const n = T.hit(t, T.HIT, 0.09); if (n > 0) { c.save(); c.globalCompositeOperation = 'difference'; c.fillStyle = '#fff'; c.globalAlpha = n > 0.3 ? 1 : 0; c.fillRect(0, 0, W, H); c.restore(); } bars(1); return; }
+      T.hero(c, x, y, z * zc, f); const n = T.hit(t, T.HIT, 0.09); if (n > 0) { if (n > 0.3) impactFrame(c); } bars(1); return; }
     if (t < T.HIT2) { // 3) o som vai morrendo: rosto em primeiro plano, ponteiros perdendo força
       const q = (t - T.FACE) / (T.HIT2 - T.FACE), z = 9.4 + q * 1.5; c.fillStyle = '#04080b'; c.fillRect(0, 0, W, H); c.save(); c.translate(W / 2, H / 2); c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.55; T.gear(c, -640, 210, 330, q * 0.5, '96,66,26', 0.7); T.gear(c, 660, -190, 400, -q * 0.4, '96,66,26', 0.7); c.globalAlpha = 0.5; c.drawImage(SPR.get(BRS), -900, -620, 1800, 1240); c.restore(); const m = TAU * 2.2 * (1 - (1 - q) * (1 - q)); T.clock(c, W / 2 + sx * 0.3, H * 0.55, z, m / 12 + 4.6, m + 1.1, m * 3); const w = 1 - ss(0, 0.22, q); if (w > 0) { c.fillStyle = '#000'; T.slant(c, -300, 0, (W + 600) * w, H, 160); c.fill(); } bars(1); return; }
     if (t < T.HUSH) { // 4) segundo golpe: onda em negativo que engole o mundo, um salto a cada pulso
@@ -11027,7 +11058,7 @@ for (const k in LVM) MOVES[k] = Object.assign(LVM[k], { combo: 1, lv: 1 });
   const con = (f, mv, w = 0.6) => f.lvh && f.lvh.n === mv && f.t - f.lvh.t < w; // o golpe anterior encostou no rival (acertou ou foi defendido)
   const S1 = f => !f.air && con(f, 'ljab1', 0.5) && !f.recent('ljab2', 0.5), S2 = f => !f.air && con(f, 'ljab2', 0.55) && !f.recent('ljab3', 0.6), S3 = f => !f.air && con(f, 'ljab3', 0.6) && !f.recent('ljab4', 0.6), S4 = f => !f.air && con(f, 'ljab4', 0.65) && !f.recent('ljab5', 0.6);
   const KK = f => !f.air && con(f, 'lkick', 0.85), DS = f => !f.air && f.recent('dash', 0.45), AR = f => f.air && (f.recent('lapunch2', 0.6) || f.recent('lapunch3', 0.55)), PW = (f, mv, w, a) => !f.air && f.recent(mv, w) && !(f.mv === mv && f.mt < a);
-  const S = 'SOCO', K = 'CHUTE', D = 'DASH', L = (name, seq, key, move, w, desc, finisher) => { LAG_COMBO_DESC[name] = desc; return { name, seq, key: { Q: 'skill1', E: 'skill2', F: 'skill3', K: 'kick', S: 'punch' }[key], move, finisher, lv: 1, when: f => (f.lvN | 0) < 3 && !(f.lvU && f.lvU[move]) && w(f) }; };
+  const S = 'SOCO', K = 'CHUTE', D = 'DASH', L = (name, seq, key, move, w, desc, finisher) => { LAG_COMBO_DESC[name] = desc; return { name, seq, key: { Q: 'skill1', E: 'skill2', F: 'skill3', K: 'kick', S: 'punch' }[key], move, finisher, lv: 1, when: f => (f.lvN | 0) < 2 && !(f.lvU && f.lvU[move]) && w(f) }; };
   const N = [
     L('FORMATAÇÃO COMPLETA', ['E', 'Q', 'F'], 'F', 'lvformat', f => PW(f, 'lvterm', 1.4, 0.37), 'FINALIZAÇÃO: formata o rival em pixels e fogo — cena própria (35)', 1),
     L('ALT + F4', [S, S, S, S, 'F'], 'F', 'lvalt', S4, 'FINALIZAÇÃO: prende o rival numa janela e fecha — cena própria (30)', 1),
@@ -11181,11 +11212,6 @@ const LScene = {
   // o golpe encostou? (libera as variantes) · e as variantes seguintes da mesma sequência ferem menos
   const th = F.takeHit; F.takeHit = function (att, m, dmg, kb, g, o = {}) { const L = isL(att) && att !== this, mv = L && att.mv; if (L && m && m.lv && att.lvN > 1) dmg *= Math.max(0.7, 1 - 0.15 * (att.lvN - 1)); const r = th.call(this, att, m, dmg, kb, g, o); if (L && r && m && mv && MOVES[mv] === m) att.lvh = { n: mv, t: att.t }; return r; };
   const fu = F.update; F.update = function (dt, g, I) { if (isL(this)) { if (this.lvCd > 0) this.lvCd -= dt; if (!(this.comboT > dt) && (this.lvN || this.lvU) && !(this.state === 'attack' && MOVES[this.mv] && MOVES[this.mv].lv)) { this.lvN = 0; this.lvU = null; } } return fu.call(this, dt, g, I); };
-  // chance de reagir: depois de 5,5 s seguidos preso pelo LAG, o rival se solta assim que o golpe atual termina
-  const LOCK = { hit: 1, juggle: 1, fly: 1, down: 1, getup: 1 }, fu2 = F.update; F.update = function (dt, g, I) { const r = fu2.call(this, dt, g, I), a = this.opp;
-    if (isL(a) && g.state === 'fight' && this.state !== 'ko') { const am = a.state === 'attack' && MOVES[a.mv]; if (LOCK[this.state] || this.bsodT > 0) this.lvLock = (this.lvLock || 0) + dt; else if (this.lvLock) this.lvLock = 0;
-      if (this.lvLock > 5.5 && !g.domain && !a.ultOn && !(am && (am.combo || am.special || am.multi) && a.mt < am.dur * 0.85)) { this.lvLock = 0; this.stun = 0; this.bsodT = 0; this.lagT = 0; this.floatT = 0; this.vx = -(Math.sign(a.x - this.x) || 1) * 520; this.setState(this.air ? 'jump' : 'idle'); if (this.air) this.vy = Math.min(this.vy, -200); this.inv = Math.max(this.inv, 0.7); a.lvN = 3; a.cbuf = null; FX.ring(this.x, this.y - 150, 190, '255,255,255', 0.3, 14); FX.text(this.x, this.y - 350, 'RECONECTOU!', '#ffffff', 48); Audio.play('dash', 0.9); } }
-    return r; };
   const fd = F.draw; F.draw = function (c, g) { const m = isL(this) && this.state === 'attack' && MOVES[this.mv]; if (!m || !m.lv) return fd.call(this, c, g); LagV.back(c, this); const a = m.rot ? m.rot(clamp(this.mt / m.dur, 0, 1)) * this.face : 0; if (a) { c.save(); c.translate(this.x, this.y - 130); c.rotate(a); c.translate(-this.x, 130 - this.y); try { fd.call(this, c, g); } finally { c.restore(); } } else fd.call(this, c, g); LagV.front(c, this); };
   // golpes de muitos acertos: só um clarão a cada três, para não esconder os lutadores
 const sp = FX.spark; FX.spark = function (x, y, dir, big, col) { for (const f of [Game.p, Game.e]) if (isL(f) && f.state === 'attack' && MOVES[f.mv] && MOVES[f.mv].lv && MOVES[f.mv].multi && !(MOVES[f.mv].final && f.mt >= MOVES[f.mv].final[0])) { if (Math.floor(f.mt / MOVES[f.mv].multi) % 3) return; big = false; break; } return sp.call(this, x, y, dir, big, col); };
@@ -11255,6 +11281,152 @@ const WallEsc = {
   const gs = Game.start; Game.start = function (m) { const r = gs.call(this, m); for (const f of [this.p, this.e]) if (f) { WallEsc.clear(f); f.wCd = 0; f.wL = -9; f.wP = false; } return r; };
 })();
 
+/* ==================== EQUILÍBRIO: fim dos combos infinitos de LAG e VELOCIDADE ====================
+   Enquanto um dos dois mantém o rival preso (apanhando, voando ou caído), o tempo é somado. Ficar livre por um instante NÃO zera:
+   só desce aos poucos, então "soco, pausinha, soco" também conta. Quanto mais longa a sequência, menos dano e menos atordoamento;
+   no limite, o rival se solta com uma folga para reagir. */
+const Lim = {
+  K: { lag: { d: 0.92, max: 2.7, tx: 'RECONECTOU!' }, velocidade: { d: 0.88, max: 2.7, tx: 'ESCAPOU!' } }, DR: { d: 1, max: 2.8, tx: 'RESISTIU!' }, // Draco: só enquanto a Expansão dele está aberta
+  FORCE: 1.2, LOCK: { hit: 1, juggle: 1, fly: 1, splat: 1, down: 0.85, getup: 0.85 },
+  of(f) { if (!f || !f.S) return null; const D = Game.domain; return f.S.kind === 'draco' ? (D && D.phase === 'on' && D.kindOf(f) === 'draco' ? this.DR : null) : this.K[f.S.kind]; },
+  free(f, a, g, k) {
+    f.lvLock = 0; f.lvTxT = 1.2; f.stun = 0; f.lagT = 0; f.floatT = 0; f.frozenT = 0; f.mv = null; f.vx = -(Math.sign(a.x - f.x) || 1) * 560; f.setState(f.air ? 'jump' : 'idle'); if (f.air) f.vy = Math.min(f.vy, -220); f.inv = Math.max(f.inv, 0.9); a.lvN = 9; a.cbuf = null; a.lcBuf = null;
+    FX.ring(f.x, f.y - 150, 190, '255,255,255', 0.3, 14); FX.text(f.x, f.y - 350, k.tx, '#ffffff', 48); Audio.play('dash', 0.9); void g;
+  },
+  tick(f, dt, g) {
+    const a = f.opp, k = this.of(a); if (!k || g.state !== 'fight' || f.state === 'ko') return; const r = this.LOCK[f.state] || 0;
+    if (r) f.lvLock = (f.lvLock || 0) + dt * r; else if (f.lvLock > 0) f.lvLock = Math.max(0, f.lvLock - dt * 0.9);
+    if (!(f.lvLock > k.max) || (g.domain && k !== this.DR) || f.state === 'down' || f.state === 'getup' || !r) return; const m = a.state === 'attack' && MOVES[a.mv], busy = a.ultOn || (m && (m.combo || m.special || m.multi || m.ult) && a.mt < m.dur * 0.85); // deixa o golpe atual terminar, mas não para sempre
+    if (!busy || f.lvLock > k.max + this.FORCE) this.free(f, a, g, k);
+  },
+};
+(() => {
+  const F = Fighter.prototype, th = F.takeHit; F.takeHit = function (att, m, dmg, kb, g, o) { const k = att !== this ? Lim.of(att) : null, L = this.lvLock || 0; if (k) dmg *= k.d * Math.max(0.4, 1 - 0.2 * Math.max(0, L - 0.9)); const r = th.call(this, att, m, dmg, kb, g, o); if (k && r === 'hit' && this.state === 'hit' && this.stun < 1.5) this.stun *= Math.max(0.6, 1 - 0.14 * Math.max(0, L - 0.9)); return r; };
+  const fu = F.update; F.update = function (dt, g, I) { const r = fu.call(this, dt, g, I); Lim.tick(this, dt, g); return r; };
+  const gs = Game.start; Game.start = function (m) { const r = gs.call(this, m); for (const f of [this.p, this.e]) if (f) f.lvLock = 0; return r; };
+})();
+
+/* ==================== EVENTO DO VULCÃO: CHUVA DE METEOROS ====================
+   Só no mapa VULCÃO ARDENTE. De tempos em tempos o chão treme, vem o aviso e o vulcão cospe meteoros nos dois lutadores.
+   Uma marca no chão mostra onde cada um cai ~1 s antes. Não dá para defender: é sair da marca (andar, pular para o lado ou dash).
+   Tira pouca vida, nunca nocauteia e não emenda. Roda na conta da luta: igual no online e respeita o "Voltar no Tempo". */
+const VOLC = { first: 13, every: [21, 27], warn: 1.9, n: 11, gap: [0.38, 0.6], fall: 1.0, R: 105, dmg: 75 };
+class Meteor {
+  constructor(x, s) { this.o = null; this.decoy = 1; this.x = clamp(x, 120, WW - 120); this.y = GROUND; this.vx = 0; this.t = 0; this.s = s; this.sd = Math.random() < 0.5 ? -1 : 1; this.alive = true; this.hit = false; }
+  update(dt, g) {
+    this.t += dt; if (this.hit) { if (this.t > VOLC.fall + 0.7) this.alive = false; return; } if (this.t < VOLC.fall) return; this.hit = true; const x = this.x, y = GROUND;
+    Audio.play('boom', 0.8); Audio.play('slam', 0.8); FX.shake = Math.max(FX.shake, 0.4); FX.ring(x, y - 50, 230, '255,140,50', 0.38, 20); FX.burst(x, y - 50, 20, { col: '255,130,40', min: 260, max: 1000, p: { kind: 'flame' }, r: 30, life: 0.45 }); World.crater(x, 110, 0.8); World.dustAt(x, y - 20, 3, 1.1); for (let i = 0; i < 6; i++) World.addDebris(x + rnd(-40, 40), y - 20, rnd(-500, 500), rnd(-900, -300), rnd(7, 15), pick(['#3a2a28', '#5a3024', '#241a1c']));
+    for (const p of World.props) if (!p.broken && Math.abs(p.x - x) < p.w / 2 + 70) World.hitProp(p, 60, 1, x, y - 80);
+    for (const f of [g.p, g.e]) { if (!f || f.state === 'ko' || f.inv > 0 || ['down', 'getup', 'wallesc'].includes(f.state) || Math.abs(f.x - x) > VOLC.R || f.y < y - 230) continue; f.hp = Math.max(1, f.hp - VOLC.dmg); f.hitFlash = 0.14; f.inv = Math.max(f.inv, 1.1); FX.text(f.x, f.y - 330, 'METEORO!', '#ffb060', 46); if (f.ultOn) continue; f.mv = null; f.vx = (Math.sign(f.x - x) || this.sd) * 330; f.vy = -520; f.y = Math.min(f.y, f.fl - 2); f.setState('juggle'); }
+  }
+  draw(c) {
+    const k = clamp(this.t / VOLC.fall, 0, 1), x = this.x; if (this.hit) { const a = 1 - (this.t - VOLC.fall) / 0.7; if (a <= 0) return; c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = a * 0.8; c.drawImage(SPR.get('255,120,40'), x - 190, GROUND - 90, 380, 150); c.restore(); return; }
+    c.save(); c.translate(x, GROUND + 8); c.scale(1, 0.24); c.globalAlpha = 0.3 + 0.35 * k; c.fillStyle = '#ff3a14'; c.beginPath(); c.arc(0, 0, VOLC.R * k, 0, TAU); c.fill(); c.globalAlpha = 0.95; c.strokeStyle = Math.floor(this.t * (8 + 10 * k)) % 2 ? '#ffe9a0' : '#ff5a20'; c.lineWidth = 9; c.beginPath(); c.arc(0, 0, VOLC.R, 0, TAU); c.stroke(); c.restore();
+    c.save(); c.translate(x, GROUND - 190 - 14 * Math.sin(this.t * 14)); c.fillStyle = '#ffe9a0'; c.strokeStyle = '#5a1408'; c.lineWidth = 6; c.lineJoin = 'round'; c.beginPath(); c.moveTo(-20, -26); c.lineTo(20, -26); c.lineTo(0, 12); c.closePath(); c.stroke(); c.fill(); c.restore();
+    const u = Math.pow(clamp((k - 0.35) / 0.65, 0, 1), 1.5); if (u <= 0) return; const mx = x + this.sd * 560 * (1 - u), my = GROUND - 30 - 1150 * (1 - u), s = this.s, an = Math.atan2(1150, -this.sd * 560);
+    c.save(); c.translate(mx, my); c.rotate(an); c.globalCompositeOperation = 'lighter'; for (let i = 0; i < 6; i++) { const r = s * (1.9 - i * 0.2), d = -i * s * 0.95; c.globalAlpha = 0.75 - i * 0.1; c.drawImage(SPR.get(i < 2 ? '255,190,90' : '255,90,30'), d - r, -r, r * 2, r * 2); } c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.rotate(this.t * 9); c.fillStyle = '#2a1816'; c.beginPath(); for (let i = 0; i < 9; i++) { const a = i / 9 * TAU, r = s * (0.8 + 0.28 * hash2(i, this.s | 0)); i ? c.lineTo(Math.cos(a) * r, Math.sin(a) * r) : c.moveTo(r, 0); } c.closePath(); c.fill(); c.strokeStyle = '#ff7a2a'; c.lineWidth = 5; c.stroke(); c.strokeStyle = '#ffd070'; c.lineWidth = 3; c.beginPath(); c.moveTo(-s * 0.5, -s * 0.2); c.lineTo(0, s * 0.1); c.lineTo(s * 0.35, -s * 0.35); c.moveTo(0, s * 0.1); c.lineTo(s * 0.1, s * 0.6); c.stroke(); c.restore();
+  }
+}
+const Volc = {
+  // volT: tempo até a próxima erupção · volA: aviso correndo · volN: meteoros que faltam · volG: intervalo
+  reset(g) { g.volT = VOLC.first; g.volN = 0; g.volA = 0; g.volG = 0; },
+  tick(g, dt) {
+    if (MAP.cur !== 'vulcao' || g.state !== 'fight') return; if (g.domain || Stop.on || Burst.on) { if (g.volA > 0 || g.volN > 0) { g.volA = 0; g.volN = 0; g.volT = 9; } return; }
+    if (g.volN > 0) { g.volG -= dt; if (g.volG <= 0) { g.volG = rnd(VOLC.gap[0], VOLC.gap[1]); g.volN--; const f = g.volN % 2 ? g.p : g.e, far = g.volN % 3 === 0; Projs.push(new Meteor(f.x + (far ? rnd(-420, 420) : rnd(-90, 90)), rnd(38, 56))); Audio.play('flame', 0.5); } FX.shake = Math.max(FX.shake, 0.07); if (g.volN === 0) g.volT = rnd(VOLC.every[0], VOLC.every[1]); return; }
+    if (g.volA > 0) { g.volA -= dt; FX.shake = Math.max(FX.shake, 0.16); if (g.volA <= 0) { g.volN = VOLC.n; g.volG = 0; Audio.play('boom', 1.3); FX.shake = 0.7; } return; }
+    g.volT -= dt; if (g.volT <= 0) { g.volA = VOLC.warn; Audio.play('crumble', 1.1); Audio.play('domWarn', 1.1); }
+  },
+  on(g) { return MAP.cur === 'vulcao' && g.p && !g.domain && (g.volA > 0 || g.volN > 0); },
+  hud(c, g) { if (!this.on(g) || g.state !== 'fight') return; const w = g.volA > 0, a = w ? Math.min(1, (VOLC.warn - g.volA) * 6) : 0.85, bl = Math.floor(g.t * 6) % 2; c.save(); c.globalAlpha = a; c.fillStyle = 'rgba(40,8,4,.82)'; const s = w ? 'O VULCÃO VAI EXPLODIR!' : 'DESVIE DOS METEOROS!', fs = w ? 50 : 32, y = w ? 250 : 226; c.font = `${fs}px ${FONT}`; const tw = c.measureText(s).width + 90; rr(c, W / 2 - tw / 2, y - fs * 0.72, tw, fs * 1.44, 12); c.fill(); c.strokeStyle = bl ? '#ffd070' : '#ff5a20'; c.lineWidth = 4; c.stroke(); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = bl ? '#fff2c0' : '#ff9a50'; c.fillText(s, W / 2, y + 3); c.restore(); },
+};
+(() => {
+  const F = Fighter.prototype, fu = F.update; F.update = function (dt, g, I) { const r = fu.call(this, dt, g, I); if (this === g.p) Volc.tick(g, dt); return r; };
+  const gs = Game.start; Game.start = function (m) { const r = gs.call(this, m); Volc.reset(this); return r; };
+  // fundo durante a erupção: céu em brasa e pedras voando lá longe
+  const f0 = BG2.far; BG2.far = function (c, view, t) { f0.call(this, c, view, t); const g = Game; if (!Volc.on(g) || g.state === 'title') return; const k = g.volN > 0 ? 1 : 1 - g.volA / VOLC.warn; c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.4 * k; c.drawImage(SPR.get('255,80,30'), -200, -420, W + 400, 1100); if (g.volN > 0) { c.lineCap = 'round'; for (let i = 0; i < 12; i++) { const u = (g.t * 0.55 + hash2(i, 3)) % 1, x = hash2(i, Math.floor(g.t * 0.55 + hash2(i, 3))) * W, y = -60 + u * 760; c.globalAlpha = 0.55; c.strokeStyle = '#ff8a3a'; c.lineWidth = 5; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 26, y - 70); c.stroke(); } } c.restore(); };
+  const hd = Game.drawHUD; Game.drawHUD = function (c) { const r = hd.apply(this, arguments); Volc.hud(c, this); return r; };
+  // a IA também foge das marcas
+  const ai = aiInput; aiInput = function (f, g, dt) { const I = ai(f, g, dt); if (MAP.cur !== 'vulcao' || !I || f.state === 'attack') return I; for (const q of Projs) if (q instanceof Meteor && !q.hit && q.t > 0.25 && Math.abs(q.x - f.x) < VOLC.R + 40) { const d = Math.sign(f.x - q.x) || 1, w = f.x + d * 200 < 130 || f.x + d * 200 > WW - 130 ? -d : d; return { left: w < 0, right: w > 0, dash: q.t > 0.6 && f.en > 10 && f.canAct() }; } return I; };
+})();
+
+/* ==================== MENU PRINCIPAL: "DUELO" ====================
+   A tela é partida por um raio: cada metade é de um lutador, no mapa dele e com a cor dele. A cada poucos segundos um dos lados
+   troca. O logo muda de cor junto. Embaixo, cartões grandes (fáceis de tocar) para jogar e botões menores para o resto. */
+{
+  const MAPD = { draco: 'templo', nevoa: 'neve', velocidade: 'cidade', lag: 'limpo', skater: 'cidade', argentino: 'rio', pichador: 'rio', relogio: 'cidade', copia: 'vulcao', gi: 'deserto' };
+  const SEAM = [[1085, 0], [935, 1080]], seamX = y => lerp(SEAM[0][0], SEAM[1][0], y / H);
+  Object.assign(Title, {
+    side: null, swT: 4.5, sw: 1, boxes: [],
+    isBig(i) { return ['luta', 'treino', 'online'].includes(this.items[i][1]); },
+    // posições: cartões grandes no centro (LUTAR sempre no meio) e botões menores embaixo
+    layout() {
+      const it = this.items.map((q, i) => ({ i, k: q[1] })), get = k => it.find(q => q.k === k), big = ['treino', 'luta', 'online'].map(get).filter(Boolean), sm = it.filter(q => !this.isBig(q.i)), B = [];
+      const ws = big.map(q => q.k === 'luta' ? 470 : 400), tot = ws.reduce((a, b) => a + b, 0) + (big.length - 1) * 22; let x = (W - tot) / 2; big.forEach((q, n) => { const h = q.k === 'luta' ? 300 : 252; B.push({ i: q.i, k: q.k, x, y: 898 - h, w: ws[n], h, row: 0, n }); x += ws[n] + 22; });
+      const sw = 330; x = (W - (sw * sm.length + 18 * (sm.length - 1))) / 2; sm.forEach((q, n) => { B.push({ i: q.i, k: q.k, x, y: 924, w: sw, h: 70, row: 1, n }); x += sw + 18; }); return (this.boxes = B);
+    },
+    pick(not) { const L = this.list().filter(k => !not.includes(k)); return L[(VR.r() * L.length) | 0]; },
+    enter() { this.t = 0; this.fl = 0; clearPressed(); Mouse.clicks = []; Touch.taps = []; Audio.playMusic('title'); if (!this.side) { this.side = [{ id: 'draco', t: 0 }, { id: 'relogio', t: 0 }]; } for (const s of this.side) s.t = 0; this.swT = 5; },
+    swap(s) { const o = this.side; o[s] = { id: this.pick([o[0].id, o[1].id]), t: 0 }; this.sw = 1 - s; this.swT = 5; },
+    col(s) { return SEL_COL[this.side[s].id] || '200,200,220'; },
+    act(i) { const m = this.items[i][1]; if (Trans.busy) return; Audio.play('uiOk'); this.fl = 0.35; if (m === 'fs') return FS.toggle(); Trans.go(() => { if (m === 'opts') Options.enter('title'); else if (m === 'help') Game.state = 'help'; else Select.enter(m); }, this.col(0)); },
+    update(dt) {
+      if (!this.side) this.enter(); this.t += dt; this.fadeIn = Math.max(0, this.fadeIn - dt); this.fl = Math.max(0, (this.fl || 0) - dt); for (const s of this.side) s.t += dt; for (const it of this.items) if (it[1] === 'fs') it[0] = FS.label();
+      this.swT -= dt; if (this.swT <= 0) this.swap(this.sw); const B = this.layout(), hit = (x, y) => B.find(b => x > b.x - 6 && x < b.x + b.w + 6 && y > b.y - 14 && y < b.y + b.h + 8);
+      if (Mouse.pos) { this.mx += (clamp((Mouse.pos[0] - W / 2) / W, -0.5, 0.5) - this.mx) * Math.min(1, dt * 4); this.my += (clamp((Mouse.pos[1] - H / 2) / H, -0.5, 0.5) - this.my) * Math.min(1, dt * 4); if (Mouse.moved) { Mouse.moved = false; const b = hit(...Mouse.pos); if (b && b.i !== this.sel) { this.sel = b.i; Audio.play('ui', 0.6); } } }
+      const cur = B.find(b => b.i === this.sel) || B[0], go = b => { if (b && b.i !== this.sel) { this.sel = b.i; Audio.play('ui'); } }, near = r => B.filter(b => b.row === r).sort((a, b) => Math.abs(a.x + a.w / 2 - cur.x - cur.w / 2) - Math.abs(b.x + b.w / 2 - cur.x - cur.w / 2))[0];
+      if (take('up') && cur.row) go(near(0)); if (take('block') && !cur.row) go(near(1)); for (const [k, d] of [['left', -1], ['right', 1]]) if (Pressed[k]) { Pressed[k] = false; const R = B.filter(b => b.row === cur.row); go(R[(R.indexOf(cur) + d + R.length) % R.length]); }
+      let ch = take('start') || take('punch') ? this.sel : -1; for (const [x, y] of [...Mouse.clicks, ...Touch.taps]) { const b = hit(x, y); if (b) { this.sel = b.i; ch = b.i; } else if (y < 580) { this.swap(x < seamX(y) ? 0 : 1); Audio.play('ui'); } } Mouse.clicks = []; Touch.taps = [];
+      for (let i = 0; i < this.items.length; i++) this.hk[i] = (this.hk[i] || 0) + ((i === this.sel ? 1 : 0) - (this.hk[i] || 0)) * Math.min(1, dt * 13); if (ch >= 0) this.act(ch);
+      const mx = [8, 18, 34, 54, 70][GFX.eff]; if (this.embers.length < mx && VR.r() < dt * 22) this.embers.push({ x: VR.n(0, W), y: H + 20, vx: VR.n(-30, 30), vy: VR.n(-230, -70), r: VR.n(3, 11), t: 0, life: VR.n(3, 7) }); let m = 0; for (const e of this.embers) { e.t += dt; e.x += (e.vx + Math.sin(e.t * 2 + e.r) * 34) * dt; e.y += e.vy * dt; if (e.t < e.life) this.embers[m++] = e; } this.embers.length = m;
+    },
+    half(c, s, e = 0) { c.beginPath(); if (s === 0) { c.moveTo(-10, -10); c.lineTo(SEAM[0][0] - e, -10); c.lineTo(SEAM[1][0] - e, H + 10); c.lineTo(-10, H + 10); } else { c.moveTo(W + 10, -10); c.lineTo(SEAM[0][0] + e, -10); c.lineTo(SEAM[1][0] + e, H + 10); c.lineTo(W + 10, H + 10); } c.closePath(); },
+    drawSide(c, s) {
+      const q = this.side[s], id = q.id, col = this.col(s), S = SKINS[id], d = s ? -1 : 1, k = ease(clamp((q.t - 0.04) / 0.5, 0, 1)), hi = GFX_L[GFX.eff], im = MapCover.get(MAPD[id] || 'templo'), t = this.t, cx = s ? 1622 : 298;
+      c.save(); this.half(c, s); c.clip(); c.fillStyle = '#0a0714'; c.fillRect(0, 0, W, H);
+      if (im) { const z = 1.1 + 0.05 * Math.sin(t * 0.2 + s * 2); c.globalAlpha = 0.95; c.drawImage(im, (s ? 330 : -330) - (z - 1) * W / 2 - this.mx * 40, -(z - 1) * H * 0.6 - 40 - this.my * 24, W * z, H * z); c.globalAlpha = 1; }
+      c.fillStyle = `rgba(${col},.2)`; c.fillRect(0, 0, W, H); c.fillStyle = lg(c, 0, 0, 0, H, [[0, 'rgba(6,4,14,.62)'], [0.4, 'rgba(6,4,14,.12)'], [0.72, 'rgba(6,4,14,.45)'], [1, 'rgba(6,4,14,.95)']]); c.fillRect(0, 0, W, H);
+      c.save(); c.globalAlpha = 0.2 * k; c.font = `900 620px ${KFONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = `rgb(${col})`; c.fillText(TINFO[id][0], cx + d * (60 + (1 - k) * -200) - this.mx * 70, 430); c.restore();
+      c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.75; c.drawImage(SPR.get(col), cx - 620, 60, 1240, 1100); if (hi.far >= 1) { c.globalAlpha = 1; c.fillStyle = `rgba(${col},.10)`; for (let i = 0; i < 4; i++) { const x = cx - 420 + i * 260 + Math.sin(t * 0.5 + i) * 26; c.beginPath(); c.moveTo(x + 180, 0); c.lineTo(x + 250, 0); c.lineTo(x + 40, H); c.lineTo(x - 60, H); c.fill(); } } c.restore();
+      // lutador gigante (da cintura para cima)
+      const f = { t: t + s * 1.7, S }, P = Anim.idle(f); P.sw = 0.55 + 0.25 * Math.sin(t * 1.3 + s); P.br = Math.sin(t * 2.6 + s); P.expr = 'fierce'; if (id === 'draco') P.fist = `rgba(200,110,255,${0.7 + 0.25 * Math.sin(t * 5)})`; const sc = 3.6, x = cx - d * (1 - k) * 520 - this.mx * 46, y = 1235 - this.my * 20;
+      if (hi.glow) { c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.5 * k; c.drawImage(SPR.get(col), x - 420, 160, 840, 800); c.restore(); }
+      c.save(); c.globalAlpha = Math.min(1, k * 1.4); c.translate(x, y); c.scale(sc, sc); drawFighter(c, 0, 0, d, P, S, { t: f.t, noShadow: 1 }); c.restore();
+      // nome
+      c.save(); c.globalAlpha = k; c.textAlign = s ? 'right' : 'left'; c.textBaseline = 'middle'; const nx = s ? W - 44 + (1 - k) * 160 : 44 - (1 - k) * 160, nm = S.name; c.font = `${nm.length > 14 ? 54 : 78}px ${FONT}`; c.lineJoin = 'round'; c.lineWidth = 12; c.strokeStyle = 'rgba(6,4,14,.85)'; c.strokeText(nm, nx, 74); c.fillStyle = '#fff'; c.fillText(nm, nx, 74); c.fillStyle = `rgb(${col})`; c.fillRect(s ? nx - 190 : nx, 116, 190, 6); c.font = `600 23px ${FONT2}`; c.lineWidth = 6; c.strokeText(TINFO[id][1], nx, 146); c.fillText(TINFO[id][1], nx, 146); c.restore();
+      if (q.t < 0.3) { c.fillStyle = `rgba(255,255,255,${0.85 * (1 - q.t / 0.3)})`; c.fillRect(0, 0, W, H); } c.restore();
+    },
+    seam(c) { const t = this.t, n = 13, tk = Math.floor(t * 16), pt = i => { const y = i / n * (H + 40) - 20; return [seamX(y) + (i % n ? (hash2(i, tk) - 0.5) * 46 : 0), y]; }; c.save(); c.lineJoin = 'round'; c.beginPath(); c.moveTo(SEAM[0][0], -10); c.lineTo(SEAM[1][0], H + 10); c.strokeStyle = '#07040f'; c.lineWidth = 9; c.stroke(); c.globalCompositeOperation = 'lighter'; for (const [w, col, a] of [[26, this.col(0), 0.35], [14, this.col(1), 0.5], [4, '255,255,255', 1]]) { c.beginPath(); for (let i = 0; i <= n; i++) { const [x, y] = pt(i); i ? c.lineTo(x, y) : c.moveTo(x, y); } c.strokeStyle = `rgba(${col},${a})`; c.lineWidth = w; c.stroke(); } c.restore(); },
+    // logo central, metade em cada cor
+    logoC(c) {
+      const a = this.col(0), b = this.col(1), key = a + b; if (this._lk !== key) { this._lk = key; const k = this._lc || (this._lc = mk(1100, 470)), q = k.getContext('2d'), mixw = (s, f) => s.split(',').map(v => Math.round(lerp(+v, 255, f))).join(','); q.clearRect(0, 0, 1100, 470); q.save(); q.translate(550, 0); q.transform(1, 0, -0.1, 1, 24, 0); q.textAlign = 'center'; q.textBaseline = 'alphabetic'; q.lineJoin = 'round'; q.font = `272px ${FONT}`;
+        const g = f => lg(q, -430, 0, 430, 0, [[0, `rgb(${mixw(a, f)})`], [0.46, `rgb(${mixw(a, f + 0.25)})`], [0.54, `rgb(${mixw(b, f + 0.25)})`], [1, `rgb(${mixw(b, f)})`]]); for (const [w, col] of [[46, '#06030d'], [28, g(0)], [15, '#0b0616']]) { q.lineWidth = w; q.strokeStyle = col; q.strokeText('CONFRONTO', 0, 262); } q.fillStyle = '#fff'; q.fillText('CONFRONTO', 0, 262); q.save(); q.globalCompositeOperation = 'source-atop'; q.fillStyle = g(0.1); q.globalAlpha = 0.62; q.fillRect(-520, 170, 1040, 100); q.globalAlpha = 1; q.fillStyle = 'rgba(6,3,13,.95)'; q.beginPath(); q.moveTo(-520, 196); q.lineTo(520, 128); q.lineTo(520, 137); q.lineTo(-520, 202); q.fill(); q.restore();
+        q.fillStyle = '#0a0616'; q.beginPath(); q.moveTo(-318, 292); q.lineTo(330, 292); q.lineTo(306, 392); q.lineTo(-342, 392); q.fill(); q.fillStyle = g(0); q.fillRect(-318, 288, 648, 6); q.fillRect(-342, 390, 648, 6); q.font = `98px ${FONT}`; q.fillStyle = lg(q, 0, 306, 0, 384, [[0, '#fffbe6'], [0.5, '#ffd766'], [1, '#ff9a3a']]); q.fillText('DE DOMÍNIOS', -6, 377); q.restore(); }
+      const k = ease(clamp((this.t - 0.1) / 0.35, 0, 1)), z = (1.7 - 0.7 * k) * (1 + 0.006 * Math.sin(this.t * 2)); if (k <= 0) return; c.save(); c.globalAlpha = k; c.translate(W / 2 + 6 - this.mx * 18, 300 - this.my * 12); c.save(); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 0.55 * k; c.drawImage(SPR.get('0,0,0'), -560, -260, 1120, 520); c.restore(); c.scale(z * 0.77, z * 0.77); c.drawImage(this._lc, -550, -235); c.restore(); if (this.t > 0.42 && this.t < 0.7) { c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = 1 - (this.t - 0.42) / 0.28; c.drawImage(SPR.get('255,255,255'), W / 2 - 800, 60, 1600, 480); c.restore(); }
+    },
+    card(c, b) {
+      const t = this.t, en = ease(clamp((t - 0.35 - b.n * 0.08 - b.row * 0.15) / 0.45, 0, 1)); if (en <= 0) return; const k = this.hk[b.i] || 0, big = !b.row, sk = big ? 34 : 18, x = b.x, y = b.y + (1 - en) * 260 - k * (big ? 16 : 4), w = b.w, h = b.h, ca = this.col(0), cb = this.col(1), key = b.k, on = k > 0.5; const path = () => { c.beginPath(); c.moveTo(x + sk, y); c.lineTo(x + w, y); c.lineTo(x + w - sk, y + h); c.lineTo(x, y + h); c.closePath(); };
+      c.save(); c.globalAlpha = en; if (k > 0.04) { c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = en * k * 0.6; c.drawImage(SPR.get(b.x + w / 2 < W / 2 ? ca : cb), x - 90, y - 90, w + 180, h + 180); c.restore(); } path(); c.fillStyle = 'rgba(12,8,24,.94)'; c.fill();
+      c.save(); path(); c.clip(); if (big) {
+        const im = MapCover.get({ luta: 'templo', treino: 'limpo', online: 'cidade' }[key]); if (im) { const z = 1 + 0.08 * k; c.globalAlpha = en * 0.7; c.drawImage(im, x - w * 0.1 - (z - 1) * w / 2, y - 60 * z, w * 1.2 * z, w * 1.2 * z * 0.5625); c.globalAlpha = en; }
+        const A = key === 'luta' ? [this.side[0].id, this.side[1].id] : key === 'online' ? ['velocidade', 'argentino', 'nevoa'] : ['gi'], pw = key === 'luta' ? 250 : key === 'online' ? 168 : 200; A.forEach((id, j) => { const px = x + w / 2 + (j - (A.length - 1) / 2) * (key === 'luta' ? 205 : 116) - pw / 2, r = key === 'luta' && j === 1; c.save(); c.translate(px + pw / 2, y + (key === 'luta' ? 4 : 10) - k * 6); this.bust(c, id, pw, r ? -1 : 1); c.restore(); });
+        c.fillStyle = lg(c, 0, y + h * 0.36, 0, y + h, [[0, 'rgba(10,6,20,0)'], [0.45, 'rgba(10,6,20,.82)'], [1, 'rgba(10,6,20,.97)']]); c.fillRect(x - 10, y, w + 20, h + 4); }
+      if (k > 0.02) { c.globalAlpha = en * k * (big ? 0.5 : 0.9); c.fillStyle = lg(c, x, 0, x + w, 0, [[0, `rgb(${ca})`], [1, `rgb(${cb})`]]); c.fillRect(x, big ? y + h - 96 : y, w, big ? 96 : h); c.globalAlpha = en * k * 0.3; const sx = x - 160 + ((t * 0.6) % 1.6) * (w + 300); c.fillStyle = '#fff'; c.beginPath(); c.moveTo(sx, y); c.lineTo(sx + 60, y); c.lineTo(sx, y + h); c.lineTo(sx - 60, y + h); c.fill(); if (this.fl > 0) { c.globalAlpha = this.fl * 2; c.fillRect(x, y, w, h); } c.globalAlpha = en; } c.restore();
+      path(); c.strokeStyle = on ? '#fff' : 'rgba(255,255,255,.32)'; c.lineWidth = on ? 5 : 2.5; c.stroke(); c.textBaseline = 'middle'; c.lineJoin = 'round';
+      if (big) { const l = this.items[b.i][0], fs = key === 'luta' ? 104 : 78, cy = y + h - 58; c.font = `${fs}px ${FONT}`; c.textAlign = 'center'; c.lineWidth = 10; c.strokeStyle = 'rgba(8,4,16,.9)'; const tw = c.measureText(l).width; c.strokeText(l, x + w / 2 + 26, cy - 14); c.fillStyle = '#fff'; c.fillText(l, x + w / 2 + 26, cy - 14); this.icon(c, key, x + w / 2 - tw / 2 - 22, cy - 16, key === 'luta' ? 1.6 : 1.3, on ? '#fff' : `rgb(${b.x + w / 2 < W / 2 ? ca : cb})`); c.font = `600 21px ${FONT2}`; c.fillStyle = on ? '#fff' : 'rgba(235,228,250,.75)'; c.fillText({ luta: 'Contra a máquina', treino: 'Pratique sem pressa', online: 'Sala com até 5 amigos' }[key], x + w / 2, y + h - 21); }
+      else { const l = key === 'fs' ? 'TELA CHEIA' : this.items[b.i][0]; c.font = `38px ${FONT}`; c.textAlign = 'left'; const tw = c.measureText(l).width, x0 = x + w / 2 - (tw + 46) / 2; this.icon(c, key, x0 + 14, y + h / 2, 0.85, '#fff'); c.fillStyle = '#fff'; c.fillText(l, x0 + 46, y + h / 2 + 3); if (key === 'fs' && FS.on()) { c.fillStyle = '#5fe08a'; c.beginPath(); c.arc(x + w - 40, y + 16, 7, 0, TAU); c.fill(); } } c.restore();
+    },
+    // busto recortado (pintado uma vez)
+    bust(c, id, w, d) { this.bc = this.bc || {}; let k = this.bc[id + d]; if (!k) { k = this.bc[id + d] = mk(300, 320); const q = k.getContext('2d'), S = SKINS[id], P = Anim.idle({ t: 1, S }); P.expr = 'fierce'; q.translate(d > 0 ? 140 : 160, 560); q.scale(1.95, 1.95); drawFighter(q, 0, 0, d, P, S, { t: 1, noShadow: 1 }); } c.drawImage(k, -w * 0.62, 0, w * 1.24, w * 1.24 * 320 / 300); },
+    draw(c) {
+      if (!this.side) this.enter(); c.fillStyle = '#05030a'; c.fillRect(0, 0, W, H); this.drawSide(c, 0); this.drawSide(c, 1); this.seam(c);
+      c.save(); c.globalCompositeOperation = 'lighter'; for (const e of this.embers) { const q = 1 - e.t / e.life; c.globalAlpha = q * 0.9; c.drawImage(SPR.get(this.col(e.x < seamX(e.y) ? 0 : 1)), e.x - e.r, e.y - e.r, e.r * 2, e.r * 2); } c.restore();
+      this.logoC(c); const B = this.boxes.length ? this.boxes : this.layout(); for (const b of B) if (b.i !== this.sel) this.card(c, b); const s = B.find(b => b.i === this.sel); if (s) this.card(c, s);
+      c.save(); c.font = `600 22px ${FONT2}`; c.textBaseline = 'middle'; c.textAlign = 'center'; c.fillStyle = 'rgba(8,5,18,.8)'; rr(c, W / 2 - 440, 1014, 880, 40, 20); c.fill(); c.fillStyle = 'rgba(235,228,250,.8)'; c.fillText(Touch.on ? 'Toque para escolher  ·  toque num lutador para trocar' : 'Setas ou A / D / W / S para escolher  ·  ENTER confirma  ·  clique num lutador para trocar', W / 2, 1034); c.textAlign = 'right'; c.fillStyle = 'rgba(235,228,250,.5)'; c.fillText('DracoStudios', W - 30, 1050); c.textAlign = 'left'; c.fillText(this.list().length + ' lutadores  ·  ' + Object.keys(MAPS).length + ' mapas', 30, 1050); c.restore();
+      if (this.fadeIn > 0) { c.fillStyle = `rgba(0,0,0,${ss(0, 1, this.fadeIn)})`; c.fillRect(0, 0, W, H); }
+    },
+  });
+}
+
 /* ==================== laço principal ==================== */
 let last = performance.now();
 function frame(now) {
@@ -11317,7 +11489,7 @@ try { if (isTouch && localStorage.getItem('cd_autogfx') === null && !/noauto/.te
    Depois disso, os dados vão direto de navegador para navegador (WebRTC). Não há servidor nosso nem nada pago.
    Quem cria a sala é o ANFITRIÃO: ele guarda a lista de jogadores, a fila e (na etapa 2) roda a luta.
    Toda mensagem recebida é tratada como não confiável: checamos tipo, tamanho, campos e ritmo de envio. */
-const NET_PROTO = 15;                       // versão do protocolo: versões diferentes do jogo não entram na mesma sala
+const NET_PROTO = 16;                       // versão do protocolo: versões diferentes do jogo não entram na mesma sala
 const NET_APP = 'confronto-dominios-online-v1';
 const NET_MAX = 5;                         // até 5 jogadores por sala
 const NET_CODE_AB = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sem I, O, 0 e 1 (fáceis de confundir)
@@ -12489,13 +12661,13 @@ Object.assign(Lobby, { tab: 'sala', tabT: 0, bgA: 1,
     NetUI.btn(c, 'back', 'SAIR DA SALA', 40, 958, 320, 82, { fs: 34 }); if (rd && !sp) NetUI.text(c, 'Trocar de lutador cancela o PRONTO.', 384, 1000, 22, 'rgba(255,220,170,.7)', 'left');
   },
   drawMapa(c, I) {
-    const host = Net.isHost, t = NetUI.t, L = Object.keys(MAPS), n = L.length, cols = n > 3 ? 3 : n, gap = 26, rows = Math.ceil(n / cols), cw = 560, ch = rows > 1 ? 278 : 560, x0 = (W - cw * cols - gap * (cols - 1)) / 2, V = I.mapv || {}, en = NetUI.t - this.tabT;
+    const host = Net.isHost, t = NetUI.t, L = Object.keys(MAPS), n = L.length, cols = n > 6 ? 4 : n > 3 ? 3 : n, gap = 26, rows = Math.ceil(n / cols), cw = cols > 3 ? 440 : 560, ch = rows > 1 ? 278 : 560, x0 = (W - cw * cols - gap * (cols - 1)) / 2, V = I.mapv || {}, en = NetUI.t - this.tabT;
     NetUI.text(c, host ? 'Toque no mapa da próxima luta' : 'O anfitrião escolhe o mapa — toque num card para sugerir', W / 2, 152, 30, 'rgba(240,232,255,.85)');
-    L.forEach((id, i) => { const k = ease((en - i * 0.07) / 0.35), sel = I.map === id, x = x0 + (i % cols) * (cw + gap), y = 186 + ((i / cols) | 0) * (ch + 22) + (1 - k) * 60 - (sel ? 4 : 0), col = MAP_INFO[id][1]; NetUI.btns.push({ id: 'mp:' + id, x, y, w: cw, h: ch }); const nav = NetUI.btns.filter(b => !b.off), foc = nav[NetUI.focus] === NetUI.btns[NetUI.btns.length - 1]; c.save(); c.globalAlpha = k;
+    L.forEach((id, i) => { const k = ease((en - i * 0.07) / 0.35), sel = I.map === id, x = x0 + (i % cols) * (cw + gap) + (((i / cols) | 0) === rows - 1 && n % cols ? (cols - n % cols) * (cw + gap) / 2 : 0), y = 186 + ((i / cols) | 0) * (ch + 22) + (1 - k) * 60 - (sel ? 4 : 0), col = MAP_INFO[id][1]; NetUI.btns.push({ id: 'mp:' + id, x, y, w: cw, h: ch }); const nav = NetUI.btns.filter(b => !b.off), foc = nav[NetUI.focus] === NetUI.btns[NetUI.btns.length - 1]; c.save(); c.globalAlpha = k;
       if (sel) { c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = (0.3 + 0.08 * Math.sin(t * 3)) * k; c.drawImage(SPR.get(col), x - 130, y - 110, cw + 260, ch + 220); c.restore(); }
-      rr(c, x, y, cw, ch, 20); c.fillStyle = '#0d0819'; c.fill(); c.save(); c.clip(); const im = MapCover.get(id), ih = cw * 450 / 800, zz = sel ? 1.06 + 0.02 * Math.sin(t * 0.8) : 1; if (im) c.drawImage(im, x - cw * (zz - 1) / 2, y - (ih - ch) * 0.55 - ih * (zz - 1) / 2, cw * zz, ih * zz); else NetUI.text(c, 'pintando…', x + cw / 2, y + ch / 2 - 30, 28, 'rgba(255,255,255,.5)'); if (!sel) { c.fillStyle = 'rgba(6,3,14,.28)'; c.fillRect(x, y, cw, ch); } c.fillStyle = lg(c, 0, y + ch - 150, 0, y + ch, [[0, 'rgba(10,6,20,0)'], [0.55, 'rgba(10,6,20,.8)'], [1, 'rgba(10,6,20,.95)']]); c.fillRect(x, y + ch - 150, cw, 150); c.fillStyle = `rgb(${col})`; c.fillRect(x, y + ch - 7, cw, 7); c.restore();
+      rr(c, x, y, cw, ch, 20); c.fillStyle = '#0d0819'; c.fill(); c.save(); c.clip(); const im = MapCover.get(id), ih = Math.max(cw * 450 / 800, ch + 14), iw = ih * 800 / 450, zz = sel ? 1.06 + 0.02 * Math.sin(t * 0.8) : 1; if (im) c.drawImage(im, x - (iw - cw) / 2 - iw * (zz - 1) / 2, y - (ih - ch) * 0.55 - ih * (zz - 1) / 2, iw * zz, ih * zz); else NetUI.text(c, 'pintando…', x + cw / 2, y + ch / 2 - 30, 28, 'rgba(255,255,255,.5)'); if (!sel) { c.fillStyle = 'rgba(6,3,14,.28)'; c.fillRect(x, y, cw, ch); } c.fillStyle = lg(c, 0, y + ch - 150, 0, y + ch, [[0, 'rgba(10,6,20,0)'], [0.55, 'rgba(10,6,20,.8)'], [1, 'rgba(10,6,20,.95)']]); c.fillRect(x, y + ch - 150, cw, 150); c.fillStyle = `rgb(${col})`; c.fillRect(x, y + ch - 7, cw, 7); c.restore();
       c.strokeStyle = sel ? `rgb(${col})` : foc ? '#fff' : 'rgba(255,255,255,.2)'; c.lineWidth = sel ? 7 : foc ? 5 : 2; rr(c, x, y, cw, ch, 20); c.stroke();
-      NetUI.text(c, MAPS[id].name, x + cw / 2, y + ch - 64, 46, '#fff', 'center', FONT); NetUI.text(c, MAP_INFO[id][0], x + cw / 2, y + ch - 26, 22, 'rgba(235,225,250,.85)');
+      NetUI.text(c, MAPS[id].name, x + cw / 2, y + ch - 64, 46, '#fff', 'center', FONT); NetUI.text(c, MAP_INFO[id][0], x + cw / 2, y + ch - 26, cols > 3 ? 18 : 22, 'rgba(235,225,250,.85)');
       if (sel) this.badge(c, x + cw / 2, y + ch - 112, '✔ MAPA ESCOLHIDO', `rgb(${col})`, '#140a08', 26); else if (!host) this.badge(c, x + cw / 2, y + ch - 112, V[Net.selfId] === id ? '★ SUA SUGESTÃO' : 'SUGERIR', V[Net.selfId] === id ? 'rgba(90,140,255,.9)' : 'rgba(20,12,40,.8)', '#fff', 24);
       const who = I.players.filter(p => V[p.id] === id && p.id !== I.hostId).map(p => p.name); if (who.length) this.badge(c, x + cw / 2, y + 34, '★ ' + who.join(', ') + (who.length > 1 ? ' sugeriram' : ' sugeriu'), 'rgba(20,12,40,.9)', '#cfe0ff', 24); c.restore(); });
     this.panel2(c, 560, 792, 800, 124); NetUI.text(c, 'TEMPO DA LUTA', 600, 854, 34, '#fff', 'left', FONT); for (const [m, x] of [[180, 880], [240, 1110]]) NetUI.btn(c, 'tm:' + m, m / 60 + ' MIN', x, 812, 210, 84, { fs: 38, sel: I.dur === m || (m === 180 && I.dur !== 240), off: !host });
